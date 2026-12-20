@@ -1,0 +1,1277 @@
+(() => {
+  try {
+    const D = document;
+    const ROOT_ID = 'nidbc-v4-root';
+    const VER = '4.0';
+
+    const existing = D.getElementById(ROOT_ID);
+    if (existing && window._nb4Ver === VER && window._nb4Toggle) {
+      window._nb4Toggle();
+      return;
+    }
+    if (typeof window._nb4Cleanup === 'function') {
+      try { window._nb4Cleanup(); } catch {}
+    }
+    if (typeof window._nb3Cleanup === 'function') {
+      try { window._nb3Cleanup(); } catch {}
+    }
+    ['nfp-pro-root', 'nf-pr', 'nfp', 'nmz', 'nid-bm-pop', 'nidbc-v3-root', ROOT_ID].forEach((id) => {
+      const old = D.getElementById(id);
+      if (old) old.remove();
+    });
+    window._nb4Ver = VER;
+
+    const FIELDS = [
+      ['nameBn',   'নাম (বাংলা)',       'বাংলা নাম'],
+      ['nameEn',   'Name (English)',    'AUTO / ENGLISH NAME'],
+      ['fatherBn', 'পিতার নাম (বাংলা)', 'পিতার বাংলা নাম'],
+      ['fatherEn', 'Father (English)',  'AUTO / FATHER ENGLISH'],
+      ['motherBn', 'মাতার নাম (বাংলা)', 'মাতার বাংলা নাম'],
+      ['motherEn', 'Mother (English)',  'AUTO / MOTHER ENGLISH'],
+      ['dob',      'জন্ম তারিখ',        'DD/MM/YYYY'],
+      ['idNo',     'NID / জন্ম নিবন্ধন', '10 / 13→17 / 17 digit']
+    ];
+    const KEYS = FIELDS.map((f) => f[0]);
+
+    // --- Normalization ---
+    const PRE = (s) => String(s || '')
+      .replace(/\u00a0/g, ' ')
+      .replace(/[\u200b-\u200d\ufeff\u00ad]/g, '')
+      .replace(/\u09af\u09bc/g, '\u09df')
+      .replace(/\u09a1\u09bc/g, '\u09dc')
+      .replace(/\u09a2\u09bc/g, '\u09dd');
+    const NM = (s) => PRE(s).replace(/\u09c0/g, '\u09bf');
+    const NMR = (rx) => new RegExp(NM(rx.source), rx.flags);
+    const EN = (s) => String(s || '').replace(/[\u09e6-\u09ef]/g, (c) => c.charCodeAt(0) - 2534);
+    const ES = (s) => String(s || '').replace(/[&<>"']/g, (m) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[m]));
+    const HAS_BN = (s) => /[\u0980-\u09ff]/.test(s);
+    const HAS_LETTER = (s) => /[A-Za-z\u0980-\u09ff]/.test(s);
+    const IS_EN_NAME = (s) => /^[A-Za-z][A-Za-z.\s'\-]{1,70}$/.test(s) &&
+      !/\b(?:name|father|mother|spouse|male|female|bangladeshi|islam|hindu|date|birth|sex|gender|nid|pin|brn|id|no|address|office)\b/i.test(s);
+    const TRIM_VAL = (s) => String(s || '')
+      .replace(/^[\s:\-\u2013\u2014\u0983=|>.,;]+/, '')
+      .replace(/[\s,;|\u0964]+$/, '')
+      .trim();
+    const CLEAN_VAL = (s) => TRIM_VAL(s).replace(/\s+/g, ' ');
+
+    // --- 13-digit NID -> 17-digit (prepend 4-digit birth year) ---
+    const expandNid13 = (digits, birthYear, type) => {
+      const clean = EN(digits || '').replace(/\D/g, '');
+      const yr = String(EN(birthYear || '')).replace(/\D/g, '');
+      if (type === 'NID' && clean.length === 13 && yr.length === 4 && +yr >= 1900 && +yr <= 2035) {
+        return { value: yr + clean, expanded: true, raw13: clean };
+      }
+      return { value: clean, expanded: false, raw13: clean.length === 13 ? clean : '' };
+    };
+
+    // --- Offline Bengali -> English Name Transliterator (Dictionary + Phonetic) ---
+    const BN_DICT = {
+      'মোঃ':'MD.', 'মো:':'MD.', 'মো.':'MD.', 'মো':'MD.', 'মহাঃ':'MD.', 'মোহাম্মদ':'MOHAMMAD', 'মুহাম্মদ':'MUHAMMAD', 'মহাম্মদ':'MOHAMMAD',
+      'মোছাঃ':'MST.', 'মোছা:':'MST.', 'মোছা.':'MST.', 'মোছা':'MST.', 'মোছাম্মৎ':'MOSAMMAT', 'মোসাম্মৎ':'MOSAMMAT', 'মোসাম্মত':'MOSAMMAT', 'মোছাম্মত':'MOSAMMAT',
+      'মুসাম্মৎ':'MOSAMMAT', 'মৃত':'LATE', 'লেট':'LATE', 'হাজি':'HAJI', 'ডাঃ':'DR.', 'ডা.':'DR.', 'শ্রি':'SRI', 'শ্রিমতি':'SRIMATI',
+      'কুমার':'KUMAR', 'কুমারি':'KUMARI', 'সৈয়দ':'SYED', 'সৈয়দা':'SYEDA', 'শেখ':'SHEIKH', 'কাজি':'KAZI', 'খন্দকার':'KHONDOKAR', 'খোন্দকার':'KHONDOKAR',
+      'মির':'MIR', 'শাহ':'SHAH', 'শাহ্':'SHAH', 'খান':'KHAN', 'খানম':'KHANAM', 'মোল্লা':'MOLLA', 'মোল্যা':'MOLLA', 'মন্ডল':'MONDAL',
+      'মণ্ডল':'MONDAL', 'সরদার':'SARDAR', 'তালুকদার':'TALUKDAR', 'চৌধুরি':'CHOWDHURY', 'ভূঁইয়া':'BHUIYAN', 'ভুইয়া':'BHUIYAN', 'ভূইয়া':'BHUIYAN', 'মজুমদার':'MAJUMDAR',
+      'পাটোয়ারি':'PATWARY', 'পাটওয়ারি':'PATWARY', 'প্রধান':'PRADHAN', 'সরকার':'SARKER', 'ব্যাপারি':'BEPARI', 'বেপারি':'BEPARI', 'ফকির':'FAKIR', 'মাতুব্বর':'MATUBBAR',
+      'মাতব্বর':'MATABBAR', 'হাওলাদার':'HOWLADER', 'সিকদার':'SIKDER', 'শিকদার':'SHIKDER', 'গাজি':'GAZI', 'মুন্সি':'MUNSHI', 'মিয়া':'MIA', 'মিঞা':'MIA',
+      'মিয়াহ':'MIAH', 'মৃধা':'MRIDHA', 'মাঝি':'MAJHI', 'মালি':'MALI', 'ডালি':'DALI', 'প্রামাণিক':'PRAMANIK', 'তরফদার':'TARAFDAR', 'জোয়ার্দার':'JOARDER',
+      'কারিকর':'KARIKAR', 'খলিফা':'KHALIFA', 'মল্লিক':'MALLICK', 'পাল':'PAL', 'দাস':'DAS', 'রায়':'ROY', 'ঘোষ':'GHOSH', 'বসু':'BOSE',
+      'বোস':'BOSE', 'সেন':'SEN', 'সাহা':'SAHA', 'কুন্ডু':'KUNDU', 'বিশ্বাস':'BISWAS', 'হালদার':'HALDER', 'বর্মন':'BARMAN', 'চক্রবর্তি':'CHAKRABORTY',
+      'ভট্টাচার্য':'BHATTACHARJEE', 'মুখার্জি':'MUKHERJEE', 'ব্যানার্জি':'BANERJEE', 'চ্যাটার্জি':'CHATTERJEE', 'চন্দ্র':'CHANDRA', 'আব্দুল':'ABDUL', 'আবদুল':'ABDUL', 'আব্দুর':'ABDUR',
+      'আবদুর':'ABDUR', 'আব্দুস':'ABDUS', 'আবদুস':'ABDUS', 'আব্দুল্লাহ':'ABDULLAH', 'আবদুল্লাহ':'ABDULLAH', 'আবুল':'ABUL', 'আবু':'ABU', 'আলি':'ALI',
+      'আহমেদ':'AHMED', 'আহম্মদ':'AHMED', 'আহমদ':'AHMAD', 'আহম্মেদ':'AHAMMED', 'আক্তার':'AKTER', 'আখতার':'AKTER', 'আকতার':'AKTER', 'আকবর':'AKBAR',
+      'আলম':'ALAM', 'আলমগির':'ALAMGIR', 'আল':'AL', 'আমিন':'AMIN', 'আমিনা':'AMINA', 'আমির':'AMIR', 'আনিছ':'ANIS', 'আনিস':'ANIS',
+      'আনিসুল':'ANISUL', 'আনিসুর':'ANISUR', 'আনোয়ার':'ANOWAR', 'আনোয়ারা':'ANOWARA', 'আরা':'ARA', 'আরিফ':'ARIF', 'আরিফুল':'ARIFUL', 'আরিফুর':'ARIFUR',
+      'আরিফা':'ARIFA', 'আসাদ':'ASAD', 'আসাদুল':'ASADUL', 'আসাদুজ্জামান':'ASADUZZAMAN', 'আশরাফ':'ASHRAF', 'আশরাফুল':'ASHRAFUL', 'আশরাফুর':'ASHRAFUR', 'আসমা':'ASMA',
+      'আয়েশা':'AYESHA', 'আয়শা':'AYESHA', 'আজাদ':'AZAD', 'আজিজ':'AZIZ', 'আজিজুল':'AZIZUL', 'আজিজুর':'AZIZUR', 'আজম':'AZAM', 'আজহার':'AZHAR',
+      'আজমল':'AZMAL', 'আফরোজা':'AFROZA', 'আকলিমা':'AKLIMA', 'আলিয়া':'ALIA', 'আনজুমান':'ANJUMAN', 'আনজুম':'ANJUM', 'আরজু':'ARJU', 'আতিয়ার':'ATIAR',
+      'আউয়াল':'AWAL', 'বাবুল':'BABUL', 'বাদল':'BADAL', 'বাচ্চু':'BACHCHU', 'বাহার':'BAHAR', 'বকুল':'BAKUL', 'বাপ্পি':'BAPPI', 'বেগম':'BEGUM',
+      'বেগ':'BEG', 'বেলাল':'BELAL', 'বিবি':'BIBI', 'বিলাল':'BILAL', 'বোরহান':'BORHAN', 'বুলবুল':'BULBUL', 'বিলকিস':'BILKIS', 'বদরুল':'BADRUL',
+      'বশির':'BASHIR', 'দেলোয়ার':'DELOWAR', 'দিদার':'DIDAR', 'দিন':'DIN', 'দুলাল':'DULAL', 'দৌলত':'DAULAT', 'দিপক':'DIPAK', 'দিলরুবা':'DILRUBA',
+      'এমদাদ':'EMDAD', 'এমদাদুল':'EMDADUL', 'এনামুল':'ENAMUL', 'এরশাদ':'ERSHAD', 'এনায়েত':'ENAYET', 'এবাদুল':'EBADUL', 'এলাহি':'ELAHI', 'এস্কেন্দার':'ESKENDER',
+      'ফাহিম':'FAHIM', 'ফাহিমা':'FAHIMA', 'ফয়সাল':'FAISAL', 'ফরিদ':'FARID', 'ফরিদা':'FARIDA', 'ফরিদুল':'FARIDUL', 'ফারজানা':'FARZANA', 'ফারুক':'FARUK',
+      'ফাতেমা':'FATEMA', 'ফাতিমা':'FATIMA', 'ফিরোজ':'FIROZ', 'ফিরোজা':'FIROZA', 'ফজলু':'FAZLU', 'ফজলুল':'FAZLUL', 'ফজলে':'FAZLE', 'ফয়েজ':'FAYEZ',
+      'গোলাম':'GOLAM', 'গফুর':'GAFUR', 'গিয়াস':'GIAS', 'গিয়াসউদ্দিন':'GIASUDDIN', 'গোলজার':'GOLZAR', 'হাবিব':'HABIB', 'হাবিবুর':'HABIBUR', 'হাবিবুল':'HABIBUL',
+      'হাবিবা':'HABIBA', 'হাফিজ':'HAFIZ', 'হাফিজুর':'HAFIZUR', 'হাফিজা':'HAFIZA', 'হাকিম':'HAKIM', 'হালিমা':'HALIMA', 'হামিদ':'HAMID', 'হামিদা':'HAMIDA',
+      'হানিফ':'HANIF', 'হারুন':'HARUN', 'হাসান':'HASAN', 'হাছান':'HASAN', 'হাসিনা':'HASINA', 'হাসিব':'HASIB', 'হাসিবুল':'HASIBUL', 'হাশেম':'HASHEM',
+      'হায়দার':'HAYDER', 'হেলাল':'HELAL', 'হেমায়েত':'HEMAYET', 'হোসাইন':'HOSSAIN', 'হোসেন':'HOSSAIN', 'হুসাইন':'HUSSAIN', 'হুসেন':'HOSSAIN', 'হক':'HAQUE',
+      'হুমায়ুন':'HUMAYUN', 'ইব্রাহিম':'IBRAHIM', 'ইদ্রিস':'IDRIS', 'ইকবাল':'IQBAL', 'ইলিয়াস':'ILIAS', 'ইমরান':'IMRAN', 'ইমাম':'IMAM', 'ইনামুল':'INAMUL',
+      'ইসলাম':'ISLAM', 'ইসমাইল':'ISMAIL', 'ইসহাক':'ISHAQUE', 'ইয়াকুব':'YAKUB', 'ইয়াসিন':'YASIN', 'ইয়াসমিন':'YASMIN', 'ইয়াছমিন':'YASMIN', 'ইয়াছিন':'YASIN',
+      'জাহাঙ্গির':'JAHANGIR', 'জাহান':'JAHAN', 'জাহানারা':'JAHANARA', 'জাহিদ':'JAHID', 'জাহিদুল':'JAHIDUL', 'জহির':'ZAHIR', 'জহিরুল':'ZAHIRUL', 'জালাল':'JALAL',
+      'জামাল':'JAMAL', 'জামিলা':'JAMILA', 'জামিল':'JAMIL', 'জান্নাত':'JANNAT', 'জান্নাতুল':'JANNATUL', 'জসিম':'JASIM', 'জয়নাল':'JOYNAL', 'জয়':'JOY',
+      'জুয়েল':'JEWEL', 'জাকির':'ZAKIR', 'জামান':'ZAMAN', 'জামশেদ':'JAMSHED', 'জিয়া':'ZIA', 'জিয়াউল':'ZIAUL', 'জিয়াউর':'ZIAUR', 'জোবাইদা':'ZOBAIDA',
+      'জুবায়ের':'ZUBAYER', 'জোবেদা':'JOBEDA', 'জরিফ':'ZARIF', 'জুলফিকার':'ZULFIKAR', 'জাহেদ':'ZAHED', 'জাবেদ':'ZABED', 'জিন্নাহ':'JINNAH', 'জিল্লুর':'ZILLUR',
+      'জোলেখা':'JOLEKHA', 'জারিন':'ZARIN', 'কবির':'KABIR', 'কাদের':'KADER', 'কামাল':'KAMAL', 'কামরুল':'KAMRUL', 'করিম':'KARIM', 'কাশেম':'KASHEM',
+      'কাওসার':'KAWSAR', 'কাউসার':'KAWSAR', 'খাদিজা':'KHADIJA', 'খালেক':'KHALEK', 'খলিল':'KHALIL', 'খাতুন':'KHATUN', 'খোকন':'KHOKON', 'খোরশেদ':'KHURSHED',
+      'খায়রুল':'KHAIRUL', 'কুলসুম':'KULSUM', 'কোহিনূর':'KOHINUR', 'কামরুন্নাহার':'KAMRUNNAHAR', 'কমল':'KAMAL', 'লাভলি':'LOVELY', 'লিটন':'LITON', 'লিপি':'LIPI',
+      'লতিফ':'LATIF', 'লতিফা':'LATIFA', 'লুৎফর':'LUTFOR', 'লুৎফুর':'LUTFUR', 'লুৎফা':'LUTFA', 'লাইজু':'LAIJU', 'লাইলি':'LAILY', 'মাহবুব':'MAHBUB',
+      'মাহবুবুর':'MAHBUBUR', 'মাহবুবুল':'MAHBUBUL', 'মাহফুজ':'MAHFUZ', 'মাহফুজুর':'MAHFUZUR', 'মাহমুদ':'MAHMUD', 'মাহমুদুল':'MAHMUDUL', 'মাহমুদা':'MAHMUDA', 'মাহিন':'MAHIN',
+      'মজিদ':'MAJID', 'মালেক':'MALEK', 'মামুন':'MAMUN', 'মানিক':'MANIK', 'মান্নান':'MANNAN', 'মনসুর':'MANSUR', 'মনজুর':'MANJUR', 'মনজুরুল':'MANJURUL',
+      'মারুফ':'MARUF', 'মরিয়ম':'MARIAM', 'মাসুদ':'MASUD', 'মাসুম':'MASUM', 'মতিন':'MATIN', 'মাজেদ':'MAJED', 'মাজেদা':'MAJEDA', 'মফিজ':'MAFIZ',
+      'মফিজুল':'MAFIZUL', 'মেহেদি':'MEHEDI', 'মিলন':'MILON', 'মিজান':'MIZAN', 'মিজানুর':'MIZANUR', 'মোবারক':'MOBARAK', 'মোফাজ্জল':'MOFAZZAL', 'মোখলেস':'MOKHLES',
+      'মোখলেসুর':'MOKHLESUR', 'মমতা':'MOMOTA', 'মমতাজ':'MOMTAZ', 'মনির':'MONIR', 'মনিরুল':'MONIRUL', 'মনিরুজ্জামান':'MONIRUZZAMAN', 'মনিরা':'MONIRA', 'মনোয়ার':'MONOWAR',
+      'মনোয়ারা':'MONOWARA', 'মোরশেদ':'MORSHED', 'মোশারফ':'MOSHARAF', 'মোশাররফ':'MOSHARRAF', 'মোস্তফা':'MOSTAFA', 'মোস্তাফিজুর':'MOSTAFIZUR', 'মোতালেব':'MOTALEB', 'মতিউর':'MOTIUR',
+      'মজিবুর':'MOJIBUR', 'মুজিব':'MUJIB', 'মুজিবুর':'MUJIBUR', 'মুকুল':'MUKUL', 'মুরাদ':'MURAD', 'মুসা':'MUSA', 'মৌসুমি':'MOUSUMI', 'মায়া':'MAYA',
+      'মোয়াজ্জেম':'MOAZZEM', 'মাহতাব':'MAHTAB', 'মায়মুনা':'MAIMUNA', 'মনজু':'MANJU', 'মোতাহার':'MOTAHAR', 'মিনারুল':'MINARUL', 'নাবিলা':'NABILA', 'নাহার':'NAHAR',
+      'নাহিদ':'NAHID', 'নাহিদা':'NAHIDA', 'নাহিয়ান':'NAHIYAN', 'নাইম':'NAYEM', 'নাঈম':'NAYEM', 'নাঈমা':'NAIMA', 'নজরুল':'NAZRUL', 'নাসিমা':'NASIMA',
+      'নাসরিন':'NASRIN', 'নাসির':'NASIR', 'নাসিরুদ্দিন':'NASIRUDDIN', 'নেছার':'NESAR', 'নাজিম':'NAZIM', 'নাজিমুদ্দিন':'NAZIMUDDIN', 'নাজমা':'NAZMA', 'নাজমুল':'NAZMUL',
+      'নূর':'NUR', 'নুর':'NUR', 'নুরুল':'NURUL', 'নূরুল':'NURUL', 'নুরু':'NURU', 'নুরজাহান':'NURJAHAN', 'নূরজাহান':'NURJAHAN', 'নুরুন্নাহার':'NURUNNAHAR',
+      'নুরুজ্জামান':'NURUZZAMAN', 'নাজিরা':'NAZIRA', 'নূরানি':'NURANI', 'নবিন':'NABIN', 'নেয়ামত':'NEYAMAT', 'নিজাম':'NIZAM', 'নিলুফা':'NILUFA', 'নূরনবি':'NURNABI',
+      'নিঝুম':'NIJHUM', 'ওমর':'OMAR', 'ওসমান':'OSMAN', 'ওবায়দুল':'OBAIDUL', 'ওবায়দুর':'OBAIDUR', 'অলি':'OLI', 'অলিউর':'OLIUR', 'পারভিন':'PARVIN',
+      'পারভেজ':'PARVEZ', 'পপি':'POPY', 'পান্না':'PANNA', 'প্রকাশ':'PROKASH', 'প্রদিপ':'PRADIP', 'রাব্বি':'RABBI', 'রাবেয়া':'RABEYA', 'রবিউল':'ROBIUL',
+      'রাফি':'RAFI', 'রফিক':'RAFIQ', 'রফিকুল':'RAFIQUL', 'রাহেলা':'RAHELA', 'রহিমা':'RAHIMA', 'রাহাত':'RAHAT', 'রহিম':'RAHIM', 'রহমান':'RAHMAN',
+      'রাজ্জাক':'RAZZAK', 'রাশেদ':'RASHED', 'রাশেদা':'RASHEDA', 'রাশিদ':'RASHID', 'রশিদ':'RASHID', 'রতন':'RATAN', 'রেজা':'REZA', 'রেজাউল':'REZAUL',
+      'রেহানা':'REHANA', 'রিমা':'RIMA', 'রিনা':'RINA', 'রিপা':'RIPA', 'রিতা':'RITA', 'রিয়াদ':'RIYAD', 'রিয়াজ':'RIYAZ', 'রোকসানা':'ROKSANA',
+      'রোকয়া':'ROKEYA', 'রোকেয়া':'ROKEYA', 'রুবেল':'RUBEL', 'রুহুল':'RUHUL', 'রুমা':'RUMA', 'রুমি':'RUMI', 'রুনা':'RUNA', 'রফিকুন্নাহার':'RAFIQUNNAHAR',
+      'রাজু':'RAJU', 'রাকিব':'RAKIB', 'রাকিবুল':'RAKIBUL', 'রঞ্জিত':'RANJIT', 'রমেছা':'RAMESA', 'রোমানা':'ROMANA', 'সাবিনা':'SABINA', 'সাবরিনা':'SABRINA',
+      'সাদেক':'SADEK', 'সাদিক':'SADIK', 'সাদিয়া':'SADIA', 'সাইফুল':'SAIFUL', 'সাইফুর':'SAIFUR', 'সাইদ':'SAID', 'সাঈদ':'SAYED', 'সাঈদা':'SAIDA',
+      'সাজেদা':'SAJEDA', 'সাজ্জাদ':'SAJJAD', 'সালাম':'SALAM', 'সালেহ':'SALEH', 'সালেহা':'SALEHA', 'সালমা':'SALMA', 'সামাদ':'SAMAD', 'সামসুল':'SHAMSUL',
+      'শামসুল':'SHAMSUL', 'শামসুর':'SHAMSUR', 'শামসুন্নাহার':'SHAMSUNNAHAR', 'সামসুন্নাহার':'SHAMSUNNAHAR', 'সানোয়ার':'SANOWAR', 'সাত্তার':'SATTAR', 'সেলিম':'SELIM', 'সেলিনা':'SELINA',
+      'শাহাদাত':'SHAHADAT', 'শাহজাহান':'SHAHJAHAN', 'শাহিন':'SHAHIN', 'শাহিনা':'SHAHINA', 'শাহনাজ':'SHAHNAZ', 'শাহানাজ':'SHAHNAZ', 'শহিদ':'SHAHID', 'শহিদুল':'SHAHIDUL',
+      'শাকিল':'SHAKIL', 'শাকিলা':'SHAKILA', 'শামিম':'SHAMIM', 'শামিমা':'SHAMIMA', 'শামসুদ্দিন':'SHAMSUDDIN', 'শঙ্কর':'SHANKAR', 'শরিফ':'SHARIF', 'শরিফুল':'SHARIFUL',
+      'শরিফা':'SHARIFA', 'শেফালি':'SHEFALI', 'শিল্পি':'SHILPI', 'শিরিন':'SHIRIN', 'শিরিনা':'SHIRINA', 'সিদ্দিক':'SIDDIK', 'সিদ্দিকুর':'SIDDIKUR', 'সিদ্দিকা':'SIDDIKA',
+      'সিরাজ':'SIRAJ', 'সিরাজুল':'SIRAJUL', 'সোহেল':'SOHEL', 'সোহরাব':'SOHRAB', 'সৌরভ':'SOURAV', 'সুবর্ণা':'SUBORNA', 'সুফিয়া':'SUFIA', 'সুজন':'SUJON',
+      'সুলতান':'SULTAN', 'সুলতানা':'SULTANA', 'সুমি':'SUMI', 'সুমাইয়া':'SUMAIYA', 'সুমন':'SUMON', 'স্বপন':'SWAPAN', 'সাইমা':'SAIMA', 'সজিব':'SOJIB',
+      'সঞ্জয়':'SANJOY', 'সফিউদ্দিন':'SAFIUDDIN', 'সফর':'SAFAR', 'সগির':'SAGIR', 'সহিদুল':'SAHIDUL', 'সাহাবুদ্দিন':'SAHABUDDIN', 'সুখি':'SUKHI', 'শফিক':'SHAFIQ',
+      'শফিকুল':'SHAFIQUL', 'শাবানা':'SHABANA', 'তাহমিনা':'TAHMINA', 'তাহের':'TAHER', 'তাজুল':'TAZUL', 'তানিয়া':'TANIA', 'তানভির':'TANVIR', 'তানজিম':'TANJIM',
+      'তন্ময়':'TANMOY', 'তারেক':'TAREK', 'তারিক':'TARIK', 'তারিকুল':'TARIKUL', 'তাসলিমা':'TASLIMA', 'তাসনিম':'TASNIM', 'তৌহিদ':'TOWHID', 'তৌহিদুল':'TOWHIDUL',
+      'তুহিন':'TUHIN', 'তালেব':'TALEB', 'তমাল':'TAMAL', 'তপন':'TAPAN', 'তৈয়ব':'TOYOB', 'উদ্দিন':'UDDIN', 'উল্লাহ':'ULLAH', 'উম্মে':'UMME',
+      'উজ্জ্বল':'UZZAL', 'উত্তম':'UTTAM', 'ওহাব':'WAHAB', 'ওয়াহাব':'WAHAB', 'ওয়াহিদ':'WAHID', 'ওয়ালি':'WALI', 'ওয়াজেদ':'WAZED', 'ইউনুস':'YUNUS',
+      'ইউসুফ':'YUSUF'
+    };
+    const BN_VOWELS = { 'অ':'A','আ':'A','ই':'I','ঈ':'I','উ':'U','ঊ':'U','ঋ':'RI','এ':'E','ঐ':'OI','ও':'O','ঔ':'OU' };
+    const BN_SIGNS  = { 'া':'A','ি':'I','ী':'I','ু':'U','ূ':'U','ৃ':'RI','ে':'E','ৈ':'OI','ো':'O','ৌ':'OU' };
+    const BN_CONS   = {
+      'ক':'K','খ':'KH','গ':'G','ঘ':'GH','ঙ':'NG','চ':'CH','ছ':'CHH','জ':'J','ঝ':'JH','ঞ':'N',
+      'ট':'T','ঠ':'TH','ড':'D','ঢ':'DH','ণ':'N','ত':'T','থ':'TH','দ':'D','ধ':'DH','ন':'N',
+      'প':'P','ফ':'F','ব':'B','ভ':'BH','ম':'M','য':'J','র':'R','ল':'L','শ':'SH','ষ':'SH',
+      'স':'S','হ':'H','ড়':'R','ঢ়':'RH','য়':'Y','ৎ':'T','ং':'NG','ঃ':'','ঁ':'N'
+    };
+
+    const translitWord = (rawW) => {
+      const w = PRE(rawW).trim();
+      if (!w) return '';
+      if (!HAS_BN(w)) return w.toUpperCase();
+      const nw = NM(w);
+      if (BN_DICT[nw]) return BN_DICT[nw];
+
+      const pm = w.match(/^(.*?)([.,:\-\u0983;!?)]*)$/);
+      const core = pm ? pm[1] : w;
+      const tail = pm ? pm[2].replace(/\u0983/g, '.') : '';
+      const nCore = NM(core);
+      if (BN_DICT[nCore]) return BN_DICT[nCore] + tail;
+
+      let out = '';
+      const len = core.length;
+      for (let i = 0; i < len; i++) {
+        const ch = core[i], nx = core[i + 1] || '', nx2 = core[i + 2] || '';
+        if (ch === 'ক' && nx === '্' && nx2 === 'ষ') {
+          out += (i === 0 ? 'KH' : 'KSH'); i += 2;
+          if (i + 1 < len && !BN_SIGNS[core[i + 1]] && core[i + 1] !== '্') out += 'A';
+          continue;
+        }
+        if (ch === 'জ' && nx === '্' && nx2 === 'ঞ') {
+          out += (i === 0 ? 'GY' : 'GG'); i += 2;
+          if (i + 1 < len && !BN_SIGNS[core[i + 1]] && core[i + 1] !== '্') out += 'A';
+          continue;
+        }
+        if (BN_VOWELS[ch]) { out += BN_VOWELS[ch]; continue; }
+        if (BN_SIGNS[ch]) { out += BN_SIGNS[ch]; continue; }
+        if (ch === '্') {
+          if (nx === 'য') { out += (i === 1 ? 'A' : 'Y'); i++; continue; }
+          if (nx === 'ব' && (i > 1 || core[0] === 'স' || core[0] === 'শ')) { out += 'W'; i++; continue; }
+          if (nx === 'র') { out += 'R'; i++; continue; }
+          continue;
+        }
+        if (BN_CONS[ch] !== undefined) {
+          out += BN_CONS[ch];
+          if (ch === 'ৎ' || ch === 'ং' || ch === 'ঃ' || ch === 'ঁ') continue;
+          if (nx === '্' || BN_SIGNS[nx] || nx === '' || nx === 'ং' || nx === 'ঃ' || nx === 'ঁ') continue;
+          if (BN_CONS[nx] !== undefined) out += 'A';
+          continue;
+        }
+        out += EN(ch).toUpperCase();
+      }
+      return out.replace(/AAA+/g, 'A').replace(/([A-Z])\1\1+/g, '$1$1') + tail;
+    };
+
+    const bnToEnName = (bnStr) => {
+      const s = CLEAN_VAL(bnStr);
+      if (!s || !HAS_BN(s)) return '';
+      return s.split(/\s+/).map(translitWord).filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+    };
+
+    // --- Month table & Date parser ---
+    const MONTHS = [
+      ['01', 'jan', 'জানু'], ['02', 'feb', 'ফেব্রু'], ['03', 'mar', 'মার্চ'],
+      ['04', 'apr', 'এপ্রিল'], ['05', 'may', 'মে'], ['06', 'jun', 'জুন'],
+      ['07', 'jul', 'জুলাই'], ['08', 'aug', 'আগ[সষ]্ট'], ['09', 'sep', 'সেপ্টে'],
+      ['10', 'oct', 'অক্টো'], ['11', 'nov', 'নভে'], ['12', 'dec', 'ডিসে']
+    ];
+    const mkD = (d, m, y) => ({ iso: y + '-' + m + '-' + d, dmy: d + '/' + m + '/' + y, dash: d + '-' + m + '-' + y, d, m, y, yn: +y });
+
+    const parseDOB = (s) => {
+      s = NM(EN(s));
+      if (!s) return null;
+      let m = s.match(/(?:^|\D)(\d{4})[\-\/.](\d{1,2})[\-\/.](\d{1,2})(?!\d)/);
+      if (m && +m[1] >= 1900 && +m[1] <= 2035 && +m[2] >= 1 && +m[2] <= 12 && +m[3] >= 1 && +m[3] <= 31) {
+        return mkD(m[3].padStart(2, '0'), m[2].padStart(2, '0'), m[1]);
+      }
+      m = s.match(/(?:^|\D)(\d{1,2})[\-\/.](\d{1,2})[\-\/.](\d{4})(?!\d)/);
+      if (m && +m[3] >= 1900 && +m[3] <= 2035 && +m[2] >= 1 && +m[2] <= 12 && +m[1] >= 1 && +m[1] <= 31) {
+        return mkD(m[1].padStart(2, '0'), m[2].padStart(2, '0'), m[3]);
+      }
+      for (const [mm, en, bn] of MONTHS) {
+        const j = '(?:' + en + '|' + bn + ')';
+        let x = s.match(new RegExp('(?:^|\\D)(\\d{1,2})[ \\t\\-\\/.]*' + j + '[\\w\\u0980-\\u09ff., \\t\\-\\/]*(\\d{4})(?!\\d)', 'i'));
+        if (x && +x[1] >= 1 && +x[1] <= 31 && +x[2] >= 1900 && +x[2] <= 2035) return mkD(x[1].padStart(2, '0'), mm, x[2]);
+        x = s.match(new RegExp(j + '[\\w\\u0980-\\u09ff.]*[ \\t\\-\\/.]+(\\d{1,2})[, \\t\\-\\/]+(\\d{4})(?!\\d)', 'i'));
+        if (x && +x[1] >= 1 && +x[1] <= 31 && +x[2] >= 1900 && +x[2] <= 2035) return mkD(x[1].padStart(2, '0'), mm, x[2]);
+      }
+      return null;
+    };
+
+    // --- Parser Rules (mixed BN+EN relative skip tails fix!) ---
+    const EN_TAG = '(?:\\(\\s*(?:en|eng|english|ইংরেজি(?:তে)?)\\s*\\)|in\\s+english|english|ইংরেজি(?:তে)?)';
+    const BN_TAG = '(?:\\(\\s*(?:bn|bangla|bengali|বাংলা(?:য়)?)\\s*\\)|in\\s+(?:bangla|bengali)|bangla|bengali|বাংলা(?:য়)?)';
+    const REL_SKIP_ANY = '(?:nationality|national\\s*id|citizenship|\\bnid\\b|\\bbrn\\b|\\bdob\\b|\\bid\\s*no\\b|date\\s*of\\s*birth|birth\\s*(?:reg\\w*|date)|passport|phone|mobile|occupation|religion|address|\\bage\\b|জাতিয়তা|নাগরিকত্ব|এন\\s*আই\\s*ডি|পরিচ(?:য়|িতি)|জন্ম\\s*(?:নিবন্ধন|তারিখ)|জন্মনিবন্ধন|জন্মতারিখ|পাসপোর্ট|মোবাইল|ফোন|পেশা|ধর্ম|ঠিকানা|বয়স)';
+    const REL_OPT_NUM = '(?:\\s*(?:no\\.?|number|নং|নম্বর))?';
+
+    const RULES_RAW = [
+      ['skip', '(?:father|mother|parent|spouse|husband|wife)(?:\'s|s)?\\s+' + REL_SKIP_ANY + REL_OPT_NUM],
+      ['skip', '(?:পিতা|মাতা|বাবা|মা|স্বামি|স্ত্রি)র?\\s+' + REL_SKIP_ANY + REL_OPT_NUM],
+      ['skip', '(?:place\\s*of\\s*birth|birth\\s*place|জন্ম\\s*স্থান|জন্মস্থান)'],
+      ['skip', '(?:date\\s*of\\s*birth\\s*in\\s*word|in\\s*words?|কথায়)'],
+      ['skip', '(?:registration\\s*date|date\\s*of\\s*registration|reg\\.?\\s*date|নিবন্ধনের\\s*তারিখ|নিবন্ধন\\s*তারিখ)'],
+      ['skip', '(?:date\\s*of\\s*issue|date\\s*of\\s*issuance|issue\\s*date|issuance\\s*date|nid\\s*issue|print\\s*date|প্রদানের\\s*তারিখ|ইস্যু(?:র)?\\s*তারিখ|মুদ্রণের\\s*তারিখ|মেয়াদ)'],
+      ['skip', '(?:spouse|husband|wife)(?:\'s)?(?:\\s*name)?|(?:স্বামি\\s*[/\\\\]\\s*স্ত্রি|স্বামি|স্ত্রি)(?:র\\s*নাম)?'],
+      ['skip', '(?:office\\s*of\\s*the|registrar|union|upazila|district|division|ward|village|post\\s*office|pourashava|municipality|city\\s*corporation|bank|nominee|address|present\\s*address|permanent\\s*address|blood|gender|sex|religion|marital|occupation|education|voter|mobile|phone|serial|form\\s*no|certificate\\s*no|register\\s*book|book\\s*no|page\\s*no|sl\\.?\\s*no)'],
+      ['skip', '(?:কার্যালয়|রেজিস্ট্রার|ইউনিয়ন|উপজেলা|থানা|জেলা|বিভাগ|ওয়ার্ড|গ্রাম|মহল্লা|মৌজা|ডাকঘর|পোস্ট|পৌরসভা|সিটি|ব্যাংক|নমিনি|ঠিকানা|বর্তমান|স্থায়ি|রক্ত|লিঙ্গ|ধর্ম|বৈবাহিক|পেশা|শিক্ষা|ভোটার|মোবাইল|ফোন|ক্রমিক|ফর্ম|বই\\s*নং|পৃষ্ঠা|স্বাক্ষর|সীল)'],
+
+      ['fatherEn', "(?:father(?:'s)?\\s*(?:name)?\\s*" + EN_TAG + "|" + EN_TAG + "\\s*father(?:'s)?\\s*name|পিতা(?:র\\s*নাম)?\\s*" + EN_TAG + ")"],
+      ['fatherBn', "(?:father(?:'s)?\\s*(?:name)?\\s*" + BN_TAG + "|পিতা(?:র\\s*নাম)?\\s*" + BN_TAG + ")"],
+      ['father',   "(?:father(?:'s)?\\s*(?:name|নাম)|father(?:'s)?|পিতা(?:র\\s*নাম)?|বাবার\\s*নাম|বাবা)"],
+
+      ['motherEn', "(?:mother(?:'s)?\\s*(?:name)?\\s*" + EN_TAG + "|" + EN_TAG + "\\s*mother(?:'s)?\\s*name|মাতা(?:র\\s*নাম)?\\s*" + EN_TAG + ")"],
+      ['motherBn', "(?:mother(?:'s)?\\s*(?:name)?\\s*" + BN_TAG + "|মাতা(?:র\\s*নাম)?\\s*" + BN_TAG + ")"],
+      ['mother',   "(?:mother(?:'s)?\\s*(?:name|নাম)|mother(?:'s)?|মাতা(?:র\\s*নাম)?|মায়ের\\s*নাম|মা)"],
+
+      ['brn', "(?:birth\\s*(?:reg(?:istration)?|cert(?:ificate)?)\\s*(?:no\\.?|number|id)?|b\\.?r\\.?n\\.?|জন্ম\\s*নিবন্ধন(?:\\s*নং|\\s*নম্বর|\\s*নম্ব?)?)"],
+      ['nid', "(?:smart\\s*(?:card|nid)(?:\\s*no\\.?|\\s*number)?|nid(?:\\s*no\\.?|\\s*number|\\s*card)?|national\\s*id(?:\\s*(?:no\\.?|number|card))?|ন্যাশনাল\\s*আইডি(?:\\s*নং|\\s*নম্বর)?|এন\\s*আই\\s*ডি(?:\\s*নং|\\s*নম্বর)?|আইডি(?:\\s*নং|\\s*নম্বর)|জাতিয়\\s*পরিচ(?:য়|িতি)(?:পত্র)?(?:\\s*নং|\\s*নম্বর|\\s*নম্ব?)?|পরিচয়পত্র(?:\\s*নং|\\s*নম্বর)?|পরিচিতি\\s*নম্ব?র|id\\s*(?:no\\.?|number))"],
+      ['pin', "(?:pin(?:\\s*no\\.?|\\s*number)?|পিন(?:\\s*নং|\\s*নম্বর)?)"],
+
+      ['dob', "(?:date\\s*of\\s*birth|d\\.?\\s*o\\.?\\s*b\\.?|birth\\s*date|জন্ম[\\s\\-]*তারিখ|জন্মতারিখ)"],
+
+      ['nameEn', "(?:(?:নিবন্ধিত\\s*ব্যক্তির|আবেদনকারির|সদস্যের|সম্পূর্ণ|পূর্ণ|full|applicant|registered\\s*person(?:'s)?|person(?:'s)?|holder(?:'s)?|beneficiary)?\\s*(?:নাম|name)\\s*" + EN_TAG + "|" + EN_TAG + "\\s*(?:নাম|name))"],
+      ['nameBn', "(?:(?:নিবন্ধিত\\s*ব্যক্তির|আবেদনকারির|সদস্যের|সম্পূর্ণ|পূর্ণ|full|applicant|registered\\s*person(?:'s)?|person(?:'s)?|holder(?:'s)?|beneficiary)?\\s*(?:নাম|name)\\s*" + BN_TAG + "|" + BN_TAG + "\\s*(?:নাম|name))"],
+      ['name',   "(?:নিবন্ধিত\\s*ব্যক্তির\\s*নাম|আবেদনকারির\\s*নাম|সম্পূর্ণ\\s*নাম|পূর্ণ\\s*নাম|registered\\s*person(?:'s)?\\s*name|person(?:'s)?\\s*name|full\\s*name|applicant(?:'s)?\\s*name|card\\s*holder\\s*name|beneficiary\\s*name|name|নাম)"]
+    ];
+
+    const RULES = RULES_RAW.map(([k, p]) => {
+      const np = NM(p);
+      return [k, new RegExp('^' + np + '(?:\\s*\\([^)]*\\))?(?:[\\s:\\-\\u2013\\u2014\\u0983=|>\\t]+|$)', 'i'), new RegExp('^' + np + '(?:\\s*\\([^)]*\\))?', 'i')];
+    });
+    const SEP_ONLY = /^[\s:\-\u2013\u2014\u0983=|>.,]+$/;
+    const isStop = (l) => !SEP_ONLY.test(l) && RULES.some((r) => r[1].test(l));
+
+    const SPLIT_COLON_LBL = NM(
+      "নিবন্ধিত\\s*ব্যক্তির\\s*নাম(?:\\s*\\([^)]*\\))?|সম্পূর্ণ\\s*নাম(?:\\s*\\([^)]*\\))?|নাম(?:\\s*\\([^)]*\\))?|" +
+      "পিতা(?:র\\s*নাম)?(?:\\s*\\([^)]*\\))?|মাতা(?:র\\s*নাম)?(?:\\s*\\([^)]*\\))?|স্বামি(?:[/\\\\]স্ত্রি)?(?:র\\s*নাম)?|" +
+      "পিতার\\s*(?:জাতিয়তা|এন\\s*আই\\s*ডি|nid|brn|জন্ম\\s*নিবন্ধন)|মাতার\\s*(?:জাতিয়তা|এন\\s*আই\\s*ডি|nid|brn|জন্ম\\s*নিবন্ধন)|" +
+      "জন্ম[\\s\\-]*তারিখ|জন্মস্থান|জন্ম\\s*নিবন্ধন(?:\\s*নং|\\s*নম্বর)?|নিবন্ধনের\\s*তারিখ|প্রদানের\\s*তারিখ|ইস্যু(?:র)?\\s*তারিখ|" +
+      "জাতিয়\\s*পরিচ(?:য়|িতি)(?:পত্র)?(?:\\s*নং|\\s*নম্বর)?|এন\\s*আই\\s*ডি(?:\\s*নং|\\s*নম্বর)?|আইডি(?:\\s*নং|\\s*নম্বর)|পিন(?:\\s*নং|\\s*নম্বর)?|" +
+      "রক্তের\\s*গ্রুপ|লিঙ্গ|ধর্ম|পেশা|মোবাইল(?:\\s*নং|\\s*নম্বর)?|ঠিকানা|বর্তমান\\s*ঠিকানা|স্থায়ি\\s*ঠিকানা|" +
+      "Father(?:'s)?\\s*Name(?:\\s*\\([^)]*\\))?|Mother(?:'s)?\\s*Name(?:\\s*\\([^)]*\\))?|Spouse(?:'s)?\\s*Name|" +
+      "Father(?:'s)?\\s*(?:Nationality|NID|BRN)|Mother(?:'s)?\\s*(?:Nationality|NID|BRN)|" +
+      "Full\\s*Name(?:\\s*\\([^)]*\\))?|Name(?:\\s*\\([^)]*\\))?|Date\\s*of\\s*Birth(?:\\s*in\\s*Word)?|DOB|Birth\\s*Date|" +
+      "Place\\s*of\\s*Birth|Registration\\s*Date|Date\\s*of\\s*Issu(?:e|ance)|Issue\\s*Date|" +
+      "Birth\\s*Reg(?:istration)?\\s*(?:No\\.?|Number)|ID\\s*NO\\.?|NID(?:\\s*No\\.?)?|PIN(?:\\s*No\\.?)?|" +
+      "Blood\\s*Group|Gender|Sex|Religion|Occupation|Mobile(?:\\s*No\\.?)?|Address"
+    );
+    const INLINE_COLON_RE = new RegExp('([ \\t,;\\u0964|])((' + SPLIT_COLON_LBL + ')\\s*[:\\u0983=])', 'gi');
+    const MOD_PREV_RE = NMR(/(?:^|[\s,;\u0964|])(?:present|permanent|current|full|applicant|registered|person(?:'s)?|card|holder|beneficiary|english|bangla|bengali|father(?:'s)?|mother(?:'s)?|spouse(?:'s)?|husband(?:'s)?|wife(?:'s)?|national|smart|voter|birth|registration|date|issue|issuance|blood|marital|place|contact|of|in|পিতার|মাতার|স্বামির|স্ত্রির|বর্তমান|স্থায়ি|সম্পূর্ণ|পূর্ণ|নিবন্ধিত|ব্যক্তির|আবেদনকারির|বাংলা|ইংরেজি|জন্ম|ভোটার|এন|আই|ডি|রক্তের|বৈবাহিক)$/i);
+    const INLINE_EN_BDRIS_RE = new RegExp(
+      '([\\u0980-\\u09ff\\d][ \\t,;]+)((?:Father(?:\'s)?\\s*Name|Mother(?:\'s)?\\s*Name|Father(?:\'s)?\\s*Nationality|Mother(?:\'s)?\\s*Nationality|Date\\s*of\\s*Birth|Registration\\s*Date|Date\\s*of\\s*Issu(?:e|ance)|Place\\s*of\\s*Birth|Birth\\s*Registration\\s*(?:No\\.?|Number)|Name|Sex|Gender)(?=[ \\t:]|$))',
+      'gi'
+    );
+    const INLINE_BN_TAB_RE = NMR(/([ \t]{2,}|\t)((?:পিতার\s*নাম|মাতার\s*নাম|জন্ম[\s\-]*তারিখ|ইস্যু(?:র)?\s*তারিখ|নিবন্ধনের\s*তারিখ|লিঙ্গ|নাম|জন্ম\s*নিবন্ধন|জাতিয়\s*পরিচ))/g);
+
+    const splitLine = (ln) => {
+      ln = PRE(ln);
+      const nm = NM(ln);
+      const cuts = new Set([0]);
+      INLINE_COLON_RE.lastIndex = 0;
+      let m;
+      while ((m = INLINE_COLON_RE.exec(nm))) {
+        const before = nm.slice(0, m.index).trim();
+        if (before && !MOD_PREV_RE.test(before)) cuts.add(m.index + 1);
+      }
+      INLINE_EN_BDRIS_RE.lastIndex = 0;
+      while ((m = INLINE_EN_BDRIS_RE.exec(nm))) {
+        const idx = m.index + m[1].length;
+        const before = nm.slice(0, idx).trim();
+        if (before && !MOD_PREV_RE.test(before)) cuts.add(idx);
+      }
+      INLINE_BN_TAB_RE.lastIndex = 0;
+      while ((m = INLINE_BN_TAB_RE.exec(nm))) cuts.add(m.index + m[1].length);
+      if (cuts.size === 1) return [ln];
+      const pts = [...cuts].sort((a, b) => a - b);
+      const out = [];
+      for (let i = 0; i < pts.length; i++) {
+        const part = ln.slice(pts[i], pts[i + 1]).replace(/^[\s,;\u0964|]+|[\s,;\u0964|]+$/g, '').trim();
+        if (part) out.push(part);
+      }
+      return out.length ? out : [ln];
+    };
+
+    const splitBilingualVal = (val) => {
+      const raw = TRIM_VAL(val);
+      if (!raw) return { bn: '', en: '' };
+      if (HAS_BN(raw) && /[A-Za-z]{2,}/.test(raw)) {
+        const m = raw.match(/^([\u0980-\u09ff\s.\u0983\-':,()]+?)(?:[ \t]{2,}|\t|\s*[\/|]\s*)([A-Za-z][A-Za-z.\s'\-]+)$/);
+        if (m) return { bn: CLEAN_VAL(m[1]), en: CLEAN_VAL(m[2]) };
+        const m2 = raw.match(/^([A-Za-z][A-Za-z.\s'\-]+?)(?:[ \t]{2,}|\t|\s*[\/|]\s*)([\u0980-\u09ff\s.\u0983\-':,()]+)$/);
+        if (m2) return { bn: CLEAN_VAL(m2[2]), en: CLEAN_VAL(m2[1]) };
+        const m3 = raw.match(/^([\u0980-\u09ff][\u0980-\u09ff\s.\u0983\-':,()]*?)\s+([A-Z][A-Za-z.\s'\-]+)$/);
+        if (m3 && IS_EN_NAME(CLEAN_VAL(m3[2]))) return { bn: CLEAN_VAL(m3[1]), en: CLEAN_VAL(m3[2]) };
+      }
+      const flat = CLEAN_VAL(raw);
+      return HAS_BN(flat) ? { bn: flat, en: '' } : { bn: '', en: flat };
+    };
+
+    const tryJSON = (raw) => {
+      const t = raw.trim();
+      if (!t.startsWith('{') && !t.startsWith('[')) return null;
+      try {
+        let obj = JSON.parse(t);
+        if (Array.isArray(obj) && obj[0]) obj = obj[0];
+        if (obj?.data && typeof obj.data === 'object') obj = obj.data;
+        if (!obj || typeof obj !== 'object') return null;
+        const flat = {};
+        const fl = (o) => Object.keys(o).forEach((k) => {
+          const v = o[k];
+          if (v && typeof v === 'object' && !Array.isArray(v)) fl(v);
+          else if (v != null && v !== '') flat[k.toLowerCase().replace(/[^a-z0-9\u0980-\u09ff]/g, '')] = String(v).trim();
+        });
+        fl(obj);
+        const dt = {};
+        const map = {
+          nameBn: ['namebn', 'namebangla', 'banglaname', 'fullnamebn', 'নাম'],
+          nameEn: ['nameen', 'nameenglish', 'englishname', 'fullnameen', 'fullname', 'name'],
+          fatherBn: ['fatherbn', 'fathernamebn', 'fathersnamebn', 'father', 'fathername'],
+          fatherEn: ['fatheren', 'fathernameen', 'fathersnameen'],
+          motherBn: ['motherbn', 'mothernamebn', 'mothersnamebn', 'mother', 'mothername'],
+          motherEn: ['motheren', 'mothernameen', 'mothersnameen'],
+          dob: ['dob', 'dateofbirth', 'birthdate'],
+          nid: ['nid', 'nidno', 'nidnumber', 'nationalid', 'smartcard', 'id'],
+          brn: ['brn', 'birthreg', 'birthregno', 'birthregistrationnumber', 'birthcertno'],
+          pin: ['pin', 'pinno', 'pinnumber']
+        };
+        Object.keys(map).forEach((dk) => {
+          for (const a of map[dk]) if (flat[a] && !dt[dk]) { dt[dk] = flat[a]; break; }
+        });
+        return Object.keys(dt).length ? dt : null;
+      } catch { return null; }
+    };
+
+    const parseNIDorBC = (raw) => {
+      const out = {
+        nameBn: '', nameEn: '', fatherBn: '', fatherEn: '', motherBn: '', motherEn: '',
+        dob: '', idNo: '', idType: 'NID', dobObj: null, nidExpanded: false, rawId13: '', autoEn: []
+      };
+      const text = PRE(raw);
+      if (!text.trim()) return out;
+
+      const lowerNm = NM(text).toLowerCase();
+      const isBC = /(?:bdris|everify|birth\s*reg|birth\s*cert|জন্ম\s*নিবন্ধন|নিবন্ধন\s*বই|নিবন্ধিত\s*ব্যক্তির|date\s*of\s*birth\s*in\s*word|নিবন্ধনের\s*তারিখ|ইস্যুর\s*তারিখ)/.test(lowerNm);
+      const isNID = /(?:national\s*id|nid\b|smart\s*card|জাতিয়\s*পরিচ|এন\s*আই\s*ডি|পরিচিতি\s*নম্ব|ভোটার\s*নং|\bpin\b)/.test(lowerNm);
+      out.idType = (isBC && !isNID) ? 'BRN' : 'NID';
+
+      let nidVal = '', brnVal = '', pinVal = '';
+      const jsonData = tryJSON(text);
+      if (jsonData) {
+        if (jsonData.nameBn) {
+          const sp = splitBilingualVal(jsonData.nameBn);
+          if (sp.bn) out.nameBn = sp.bn;
+          if (sp.en && !out.nameEn) out.nameEn = sp.en;
+        }
+        if (jsonData.nameEn) out.nameEn = splitBilingualVal(jsonData.nameEn).en || CLEAN_VAL(jsonData.nameEn);
+        ['father', 'mother'].forEach((p) => {
+          if (jsonData[p + 'Bn']) {
+            const sp = splitBilingualVal(jsonData[p + 'Bn']);
+            if (sp.bn) out[p + 'Bn'] = sp.bn;
+            if (sp.en && !out[p + 'En']) out[p + 'En'] = sp.en;
+          }
+          if (jsonData[p + 'En']) out[p + 'En'] = splitBilingualVal(jsonData[p + 'En']).en || CLEAN_VAL(jsonData[p + 'En']);
+        });
+        if (jsonData.dob) out.dobObj = parseDOB(jsonData.dob);
+        if (jsonData.nid) nidVal = EN(jsonData.nid).replace(/\D/g, '');
+        if (jsonData.brn) brnVal = EN(jsonData.brn).replace(/\D/g, '');
+        if (jsonData.pin) pinVal = EN(jsonData.pin).replace(/\D/g, '');
+      } else {
+        const rawLines = [];
+        text.split(/\r?\n/).forEach((ln) => { if (ln.trim()) splitLine(ln.trim()).forEach((p) => rawLines.push(p)); });
+        const normLines = rawLines.map((x) => x.replace(/\u09c0/g, '\u09bf'));
+
+        const sliceAfter = (i, rx) => {
+          const m = normLines[i].match(rx);
+          return TRIM_VAL(rawLines[i].slice(m ? m[0].length : 0));
+        };
+        const getVal = (i, rx) => {
+          const inline = sliceAfter(i, rx);
+          if (inline) return { v: inline, nextIdx: i + 1 };
+          let j = i + 1;
+          while (j < normLines.length && SEP_ONLY.test(normLines[j])) j++;
+          if (j < normLines.length && !isStop(normLines[j])) return { v: TRIM_VAL(rawLines[j]), nextIdx: j + 1 };
+          return { v: '', nextIdx: i + 1 };
+        };
+
+        const assignName = (base, mode, v, nextIdx) => {
+          if (!v) return;
+          if (/^(?:bangladeshi|বাংলাদেশি|male|female|পুরুষ|মহিলা|islam|hindu)$/i.test(NM(v))) return;
+          if (mode === 'En') {
+            if (!out[base + 'En']) out[base + 'En'] = splitBilingualVal(v).en || CLEAN_VAL(v);
+          } else if (mode === 'Bn') {
+            const sp = splitBilingualVal(v);
+            if (sp.bn && !out[base + 'Bn']) out[base + 'Bn'] = sp.bn;
+            if (sp.en && !out[base + 'En']) out[base + 'En'] = sp.en;
+          } else {
+            const sp = splitBilingualVal(v);
+            if (sp.bn && !out[base + 'Bn']) out[base + 'Bn'] = sp.bn;
+            if (sp.en && !out[base + 'En']) out[base + 'En'] = sp.en;
+            if (sp.bn && !sp.en && !out[base + 'En'] && nextIdx < normLines.length && !isStop(normLines[nextIdx]) && !SEP_ONLY.test(normLines[nextIdx])) {
+              const cand = CLEAN_VAL(rawLines[nextIdx]);
+              if (IS_EN_NAME(cand)) out[base + 'En'] = cand;
+            }
+          }
+        };
+
+        for (let i = 0; i < normLines.length; i++) {
+          const l = normLines[i];
+          for (const [k, tRx, sRx] of RULES) {
+            if (!tRx.test(l)) continue;
+            if (k === 'skip') break;
+            if (k === 'nameEn' || k === 'nameBn' || k === 'name') {
+              const r = getVal(i, sRx);
+              assignName('name', k === 'nameEn' ? 'En' : k === 'nameBn' ? 'Bn' : '', r.v, r.nextIdx);
+            } else if (k === 'fatherEn' || k === 'fatherBn' || k === 'father') {
+              const r = getVal(i, sRx);
+              assignName('father', k === 'fatherEn' ? 'En' : k === 'fatherBn' ? 'Bn' : '', r.v, r.nextIdx);
+            } else if (k === 'motherEn' || k === 'motherBn' || k === 'mother') {
+              const r = getVal(i, sRx);
+              assignName('mother', k === 'motherEn' ? 'En' : k === 'motherBn' ? 'Bn' : '', r.v, r.nextIdx);
+            } else if (k === 'dob') {
+              if (!out.dobObj) { const r = getVal(i, sRx); out.dobObj = parseDOB(r.v); }
+            } else if (k === 'nid' || k === 'brn' || k === 'pin') {
+              const r = getVal(i, sRx);
+              const dm = EN(r.v).replace(/[\s\-]/g, '').match(/\d{10,17}/);
+              if (dm) {
+                if (k === 'nid' && !nidVal) nidVal = dm[0];
+                else if (k === 'brn' && !brnVal) brnVal = dm[0];
+                else if (k === 'pin' && !pinVal) pinVal = dm[0];
+              }
+            }
+            break;
+          }
+        }
+
+        if (!nidVal && !brnVal && !pinVal) {
+          const safeLines = text.split(/\r?\n/).filter((ln) => !/(?:father|mother|spouse|husband|wife|পিতা|মাতা|স্বামি|স্ত্রি|parent|mobile|phone|মোবাইল|ফোন)/i.test(NM(ln)));
+          const flat = EN(safeLines.join(' '));
+          const m = flat.match(/(?:^|\D)(\d{17}|\d{13}|\d{10})(?!\d)/) ||
+            flat.match(/(?:^|\D)(\d{3}[\s\-]\d{3}[\s\-]\d{4})(?!\d)/) ||
+            flat.match(/(?:^|\D)(\d{3}[\s\-]\d{3}[\s\-]\d{4}[\s\-]\d{3})(?!\d)/) ||
+            flat.match(/(?:^|\D)(\d{4}[\s\-]\d{4}[\s\-]\d{4}[\s\-]\d{5})(?!\d)/);
+          if (m) {
+            const num = m[1].replace(/[\s\-]/g, '');
+            if (isBC && !isNID && num.length === 17) brnVal = num;
+            else nidVal = num;
+          }
+        }
+        if (!out.dobObj) {
+          const safeDateLines = text.split(/\r?\n/).filter((ln) => !/(?:issue|issuance|registration|reg\.?\s*date|print|প্রদানের|ইস্যু|নিবন্ধনের|মুদ্রণ|মেয়াদ|father|mother|পিতা|মাতা)/i.test(NM(ln)));
+          const cands = safeDateLines.map((ln) => parseDOB(ln)).filter((d) => d && d.yn >= 1910 && d.yn <= 2026);
+          if (cands.length) { cands.sort((a, b) => a.yn - b.yn); out.dobObj = cands[0]; }
+        }
+      }
+
+      if (isBC && !isNID && brnVal) { out.idNo = brnVal; out.idType = 'BRN'; }
+      else if (nidVal) { out.idNo = nidVal; out.idType = 'NID'; }
+      else if (brnVal) { out.idNo = brnVal; out.idType = 'BRN'; }
+      else if (pinVal) { out.idNo = pinVal; out.idType = 'NID'; }
+
+      if (out.dobObj) out.dob = out.dobObj.dmy;
+      if (out.idType === 'NID' && out.idNo) {
+        const exp = expandNid13(out.idNo, out.dobObj ? out.dobObj.y : '', 'NID');
+        out.idNo = exp.value;
+        out.nidExpanded = exp.expanded;
+        out.rawId13 = exp.raw13;
+      }
+
+      [['nameBn', 'nameEn'], ['fatherBn', 'fatherEn'], ['motherBn', 'motherEn']].forEach(([bnK, enK]) => {
+        if (out[bnK] && !out[enK]) {
+          const tr = bnToEnName(out[bnK]);
+          if (tr) { out[enK] = tr; out.autoEn.push(enK); }
+        }
+      });
+
+      return out;
+    };
+
+    // --- DOM control discovery & Bug-Free Label Classification ---
+    const CTRL_SEL = 'input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=reset]):not([type=file]):not([type=image]):not([type=checkbox]):not([type=radio]),textarea,select';
+    const isVisible = (el) => {
+      if (!el) return false;
+      const win = el.ownerDocument.defaultView || window;
+      const st = win.getComputedStyle(el);
+      if (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0') return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    };
+    const getText = (el) => ((el && (el.innerText || el.textContent)) || '').replace(/\s+/g, ' ').trim();
+
+    const RE_STRIP_REF = NMR(/(?:\(?\s*(?:nid|national\s*id|birth\s*cert\w*|smart\s*card|এন\s*আই\s*ডি|জাতিয়\s*পরিচ(?:য়|িতি)(?:পত্র)?|পরিচয়পত্র|জন্ম\s*নিবন্ধন(?:\s*সনদ)?)\s*(?:কার্ড|সনদ)?\s*(?:অনুযায়ি|অনুসারে|মতো|মতে)\s*\)?|\(?\s*as\s*per\s*(?:nid|national\s*id|birth\s*cert\w*|smart\s*card)\s*\)?)/gi);
+    const cleanHint = (s) => NM(String(s || '')).replace(RE_STRIP_REF, ' ').replace(/\s+/g, ' ').trim();
+
+    const getHintChannels = (el, doc = el.ownerDocument || D) => {
+      const lbls = [];
+      const lby = el.getAttribute('aria-labelledby');
+      if (lby) lby.split(/\s+/).forEach((id) => { try { const t = getText(doc.getElementById(id)); if (t && HAS_LETTER(t)) lbls.push(t); } catch {} });
+      if (el.id) try { const lb = doc.querySelector('label[for="' + CSS.escape(el.id) + '"]'); if (lb) { const t = getText(lb); if (HAS_LETTER(t)) lbls.push(t); } } catch {}
+      const wl = el.closest('label');
+      if (wl) { const t = getText(wl); if (HAS_LETTER(t)) lbls.push(t); }
+      const tr = el.closest('tr');
+      if (tr && tr.querySelectorAll(CTRL_SEL).length < 3) {
+        const th = tr.querySelector('th,td:first-child');
+        if (th) { const t = getText(th); if (HAS_LETTER(t)) lbls.push(t); }
+      }
+      let cur = el, depth = 0;
+      while (cur && depth < 4 && !lbls.length) {
+        const pv = cur.previousElementSibling;
+        if (pv && !pv.querySelector(CTRL_SEL)) {
+          const tx = getText(pv);
+          if (tx && tx.length > 1 && tx.length < 95 && HAS_LETTER(tx)) lbls.push(tx);
+        }
+        if (lbls.length) break;
+        const pr = cur.parentElement;
+        if (!pr || pr === doc.body || pr.querySelectorAll(CTRL_SEL).length > 1) break;
+        const pickFirst = (sel) => {
+          for (const nd of pr.querySelectorAll(sel)) {
+            if (nd.contains(el)) continue;
+            const tx = getText(nd);
+            if (tx && tx.length > 1 && tx.length < 95 && HAS_LETTER(tx)) return tx;
+          }
+          return '';
+        };
+        const found = pickFirst(':scope>label') || pickFirst(':scope>div>label') || pickFirst(':scope>legend') || pickFirst(':scope>p,:scope>span');
+        if (found) { lbls.push(found); break; }
+        cur = pr; depth++;
+      }
+
+      const rawAttrs = [el.name, el.id, el.getAttribute('aria-label'), el.getAttribute('data-label'), el.getAttribute('data-name')].filter(Boolean).join(' ');
+      const rawPh = [el.placeholder, el.title, el.getAttribute('data-placeholder')].filter(Boolean).join(' ');
+      return {
+        labelRaw: lbls.join(' '),
+        label: cleanHint(lbls.join(' ')).toLowerCase(),
+        attrRaw: rawAttrs,
+        attr: cleanHint(rawAttrs).toLowerCase(),
+        ph: cleanHint(rawPh).toLowerCase()
+      };
+    };
+
+    const detectLang = (rawStr, lowerStr) => {
+      if (NMR(/(?:^|[^a-z])(?:en|eng|english)(?:$|[^a-z])|ইংরেজি/).test(lowerStr) || /(?:[a-z]|^)(?:En|Eng|English)(?=$|[A-Z0-9_\-\s])/.test(rawStr)) return 'En';
+      if (NMR(/(?:^|[^a-z])(?:bn|bangla|bengali)(?:$|[^a-z])|বাংলা/).test(lowerStr) || /(?:[a-z]|^)(?:Bn|Bangla|Bengali)(?=$|[A-Z0-9_\-\s])/.test(rawStr)) return 'Bn';
+      return '';
+    };
+
+    const RE_BAD_NAME = NMR(/user\s*name|username|file\s*name|bank|account|branch|nominee|school|college|institute|registrar|office|union|upazila|district|division|ward|village|mouza|post|ইউনিয়ন|উপজেলা|জেলা|বিভাগ|ব্যাংক|হিসাব|শাখা|নমিনি|বিদ্যালয়|প্রতিষ্ঠান|কার্যালয়|রেজিস্ট্রার|ওয়ার্ড|গ্রাম|মৌজা|ডাকঘর|পোস্ট/);
+    const RE_REL_BAD = NMR(/(?:^|[^a-z])(?:nid|brn|dob)(?:$|[^a-z])|national\s*id|এন\s*আই\s*ডি|জাতিয়\s*পরিচ|পরিচিতি|পরিচয়|birth\s*reg|জন্ম|date\s*of\s*birth|phone|mobile|মোবাইল|ফোন|age|বয়স|nationality|জাতিয়তা/);
+    const RE_IS_NID = NMR(/(?:^|[^a-z])nid(?:$|[^a-z])|national\s*id|smart\s*card|voter\s*id|identity|এন\s*আই\s*ডি|জাতিয়\s*পরিচ|পরিচয়পত্র|পরিচিতি/);
+    const RE_IS_BRN = NMR(/(?:^|[^a-z])brn(?:$|[^a-z])|birth\s*reg|birth\s*cert|জন্ম\s*নিবন্ধন|নিবন্ধন\s*নং|নিবন্ধন\s*নম্বর/);
+    const RE_IS_FATHER = NMR(/father|পিতা|বাবা/);
+    const RE_IS_MOTHER = NMR(/mother|মাতা/);
+    const RE_IS_SPOUSE = NMR(/spouse|husband|wife|স্বামি|স্ত্রি/);
+    const RE_IS_DOB = NMR(/(?:^|[^a-z])dob(?:$|[^a-z])|date\s*of\s*birth|dateofbirth|birth\s*date|birthdate|জন্ম[\s\-]*তারিখ|জন্মতারিখ/);
+    const RE_IS_BPLACE = NMR(/birth\s*place|place\s*of\s*birth|জন্ম\s*স্থান|জন্মস্থান|registration\s*date|issue\s*date|নিবন্ধনের\s*তারিখ|প্রদানের\s*তারিখ|মৃত্যু/);
+    const RE_IS_NAME = NMR(/name|নাম/);
+
+    const classifyText = (rawStr, lowerStr) => {
+      if (!lowerStr) return null;
+      const lang = detectLang(rawStr, lowerStr);
+
+      if (RE_IS_FATHER.test(lowerStr)) {
+        if (RE_REL_BAD.test(lowerStr)) return null;
+        return lang === 'En' ? 'fatherEn' : lang === 'Bn' ? 'fatherBn' : 'fatherAny';
+      }
+      if (RE_IS_MOTHER.test(lowerStr)) {
+        if (RE_REL_BAD.test(lowerStr)) return null;
+        return lang === 'En' ? 'motherEn' : lang === 'Bn' ? 'motherBn' : 'motherAny';
+      }
+      if (RE_IS_SPOUSE.test(lowerStr)) return null;
+
+      if (RE_IS_BPLACE.test(lowerStr)) return null;
+      if (RE_IS_DOB.test(lowerStr) || (/\bbirth\b/.test(lowerStr) && !RE_IS_BRN.test(lowerStr))) {
+        if (NMR(/(?:day|দিন)/).test(lowerStr)) return 'dobD';
+        if (NMR(/(?:month|মাস)/).test(lowerStr)) return 'dobM';
+        if (NMR(/(?:year|বছর|সাল)/).test(lowerStr)) return 'dobY';
+        return 'dob';
+      }
+
+      const hasNid = RE_IS_NID.test(lowerStr) || /(?:[a-z]|^)Nid(?=$|[A-Z0-9_])/.test(rawStr);
+      const hasBrn = RE_IS_BRN.test(lowerStr) || /(?:[a-z]|^)Brn(?=$|[A-Z0-9_])/.test(rawStr);
+      if (hasNid && hasBrn) return 'idBoth';
+      if (hasBrn) return 'brn';
+      if (hasNid) return 'nid';
+
+      if (RE_IS_NAME.test(lowerStr) && !RE_BAD_NAME.test(lowerStr)) {
+        return lang === 'En' ? 'nameEn' : lang === 'Bn' ? 'nameBn' : 'nameAny';
+      }
+      return null;
+    };
+
+    const classifyInput = (el, doc) => {
+      const ch = getHintChannels(el, doc);
+      let k = classifyText(ch.labelRaw, ch.label);
+      if (k && /Any$/.test(k)) {
+        const sub = detectLang(ch.attrRaw, ch.attr) || detectLang('', ch.ph);
+        if (sub) k = k.replace(/Any$/, sub);
+      }
+      if (k) return k;
+
+      k = classifyText(ch.attrRaw, ch.attr);
+      if (k && /Any$/.test(k)) {
+        const sub = detectLang('', ch.ph);
+        if (sub) k = k.replace(/Any$/, sub);
+      }
+      if (k) return k;
+
+      if (el.type === 'date' && !RE_IS_BPLACE.test(ch.label + ' ' + ch.attr)) return 'dob';
+      return classifyText(ch.ph, ch.ph);
+    };
+
+    // --- Smart Member Section Detection ---
+    const RE_MAIN_HDR = NMR(/(?:main\s*member|primary\s*member|family\s*head|head\s*of\s*(?:family|household)|household\s*head|applicant|beneficiary|মূল\s*সদস্য|প্রধান\s*সদস্য|পরিবার\s*প্রধান|খানা\s*প্রধান|আবেদনকারি|উপকারভোগি)/i);
+    const RE_NUM_MEM = NMR(/(?:member|সদস্য)(?:ের\s*তথ্য)?\s*[-–:#.(]?\s*([0-9\u09e6-\u09ef]+)|([0-9\u09e6-\u09ef]+)\s*(?:st|nd|rd|th|ম|য়|র্থ|তম)?\s*(?:member|সদস্য)/i);
+    const RE_SPOUSE_HDR = NMR(/(?:spouse|husband|wife|স্বামি|স্ত্রি)/i);
+
+    const parseMemberLabel = (txt) => {
+      const n = NM(txt);
+      if (!n) return null;
+      const mNum = n.match(RE_NUM_MEM);
+      if (mNum) {
+        const d = +EN(mNum[1] || mNum[2]);
+        return { label: d === 1 ? 'M1' : 'M' + d, sort: d };
+      }
+      if (RE_MAIN_HDR.test(n) && !RE_SPOUSE_HDR.test(n)) return { label: 'Main', sort: 0 };
+      return null;
+    };
+
+    const getHeaderText = (box) => {
+      const sels = [
+        ':scope>h1,:scope>h2,:scope>h3,:scope>h4,:scope>h5,:scope>h6,:scope>legend',
+        ':scope>.card-header,:scope>.panel-heading,:scope>.accordion-header,:scope>.accordion-button,:scope>.section-title,:scope>header',
+        ':scope>[class*="header"],:scope>[class*="title"],:scope>div:first-child>h1,:scope>div:first-child>h2,:scope>div:first-child>h3,:scope>div:first-child>h4,:scope>div:first-child>strong,:scope>div:first-child>b,:scope>div:first-child>button'
+      ];
+      for (const s of sels) {
+        for (const h of box.querySelectorAll(s)) {
+          if (h.querySelector(CTRL_SEL)) continue;
+          const tx = getText(h);
+          if (tx && tx.length <= 90 && parseMemberLabel(tx)) return tx;
+        }
+      }
+      if (box.tagName === 'TR') {
+        const td = box.querySelector('th,td:first-child');
+        if (td && !td.querySelector(CTRL_SEL)) { const tx = getText(td); if (tx && tx.length <= 90) return tx; }
+      }
+      let prev = box.previousElementSibling, hop = 0;
+      while (prev && hop < 2) {
+        if (!prev.querySelector(CTRL_SEL)) {
+          const tx = getText(prev);
+          if (tx && tx.length <= 90 && parseMemberLabel(tx)) return tx;
+        }
+        prev = prev.previousElementSibling; hop++;
+      }
+      return '';
+    };
+
+    const collectVisible = () => {
+      const list = [], seen = new Set();
+      const walk = (node, doc) => {
+        if (!node || !node.querySelectorAll) return;
+        let els = [];
+        try { els = node.querySelectorAll(CTRL_SEL); } catch {}
+        for (const el of els) {
+          if (seen.has(el) || root.contains(el) || !isVisible(el)) continue;
+          seen.add(el);
+          list.push({ el, doc, key: classifyInput(el, doc) });
+        }
+        let all = [];
+        try { all = node.querySelectorAll('*'); } catch {}
+        for (const el of all) {
+          if (el === root) continue;
+          if (el.shadowRoot) walk(el.shadowRoot, doc);
+          if (el.tagName === 'IFRAME') {
+            try { if (el.contentDocument?.body) walk(el.contentDocument, el.contentDocument); } catch {}
+          }
+        }
+      };
+      walk(D, D);
+      return list;
+    };
+
+    const findLCA = (els) => {
+      if (!els.length) return null;
+      if (els.length === 1) return els[0].parentElement;
+      let a = els[0];
+      while (a && a !== a.ownerDocument.body) {
+        if (els.every((e) => e.ownerDocument === a.ownerDocument && a.contains(e))) return a;
+        a = a.parentElement;
+      }
+      return els[0].ownerDocument.body;
+    };
+
+    const countEmpty = (items) => items.filter((x) => {
+      if (!x.key || x.el.disabled || x.el.readOnly) return false;
+      if (x.el.tagName === 'SELECT') {
+        const opt = x.el.options[x.el.selectedIndex];
+        return !opt || !String(opt.value || '').trim() || /select|choose|নির্বাচন|বাছাই/i.test(opt.text);
+      }
+      return !String(x.el.value || '').trim();
+    }).length;
+
+    const detectMembers = () => {
+      const items = collectVisible();
+      if (!items.length) return [];
+      const matched = items.filter((it) => it.key);
+      const pool = matched.length ? matched : items;
+
+      const byIdx = new Map();
+      matched.forEach((it) => {
+        const sig = (it.el.name || '') + ' ' + (it.el.id || '');
+        const m = sig.match(/(?:member|family|person|applicant|row)s?[\s_.\-\[]*(\d+)(?:[\s_.\-\]]|$)/i);
+        if (m) {
+          const idx = +m[1];
+          if (!byIdx.has(idx)) byIdx.set(idx, []);
+          byIdx.get(idx).push(it);
+        }
+      });
+      if (byIdx.size >= 2) {
+        return [...byIdx.entries()].sort((a, b) => a[0] - b[0]).map(([, grp], pos) => ({
+          label: pos === 0 ? 'Main' : 'M' + (pos + 1),
+          box: findLCA(grp.map((x) => x.el)),
+          items: grp,
+          emptyCount: countEmpty(grp)
+        }));
+      }
+
+      const byBox = new Map();
+      const findMemberBox = (el) => {
+        let cur = el.parentElement, best = null;
+        while (cur && cur !== el.ownerDocument.body && cur !== el.ownerDocument.documentElement) {
+          const cCount = cur.querySelectorAll(CTRL_SEL).length;
+          if (cCount >= 2 && cCount <= 45) {
+            const ml = parseMemberLabel(getHeaderText(cur));
+            if (ml) {
+              best = { box: cur, label: ml.label, sort: ml.sort };
+              if (cCount >= 4) break;
+            }
+          }
+          if (cur.parentElement && best) {
+            const sibs = [...cur.parentElement.children].filter((ch) => parseMemberLabel(getHeaderText(ch))).length;
+            if (sibs >= 2) break;
+          }
+          cur = cur.parentElement;
+        }
+        return best;
+      };
+      pool.forEach((it) => {
+        const mb = findMemberBox(it.el);
+        if (mb) {
+          if (!byBox.has(mb.box)) byBox.set(mb.box, { label: mb.label, sort: mb.sort, box: mb.box, items: [] });
+          byBox.get(mb.box).items.push(it);
+        }
+      });
+      if (byBox.size >= 2) {
+        const groups = [...byBox.values()].sort((a, b) => a.sort - b.sort);
+        const used = new Set();
+        groups.forEach((g, idx) => {
+          if (used.has(g.label)) g.label = idx === 0 ? 'Main' : 'M' + (idx + 1);
+          used.add(g.label);
+        });
+        return groups.map((g) => ({ label: g.label, box: g.box, items: g.items, emptyCount: countEmpty(g.items) }));
+      }
+
+      const clusters = [];
+      let cur = { items: [], seenKeys: new Set() };
+      pool.forEach((it) => {
+        const ck = (it.key === 'idBoth' || it.key === 'nid' || it.key === 'brn') ? '__id__' : it.key;
+        if (ck && cur.seenKeys.has(ck)) { clusters.push(cur); cur = { items: [], seenKeys: new Set() }; }
+        cur.items.push(it);
+        if (ck) cur.seenKeys.add(ck);
+      });
+      if (cur.items.length) clusters.push(cur);
+
+      return clusters.map((cl, idx) => ({
+        label: clusters.length === 1 ? (byBox.size === 1 ? [...byBox.values()][0].label : 'Main') : (idx === 0 ? 'Main' : 'M' + (idx + 1)),
+        box: findLCA(cl.items.map((x) => x.el)),
+        items: cl.items,
+        emptyCount: countEmpty(cl.items)
+      }));
+    };
+
+    // --- Framework-Safe Value Setters (NO soft-keyboard popup!) ---
+    const flashEl = (el) => {
+      const prevBg = el.style.backgroundColor, prevOl = el.style.outline;
+      el.style.transition = 'background-color .25s, outline .25s';
+      el.style.backgroundColor = '#dcfce7';
+      el.style.outline = '2px solid #16a34a';
+      setTimeout(() => { el.style.backgroundColor = prevBg; el.style.outline = prevOl; }, 1100);
+    };
+    const flashBox = (box) => {
+      if (!box || box === D.body || !box.style) return;
+      try {
+        const r = box.getBoundingClientRect();
+        if (r.top < -20 || r.top > innerHeight - 60) box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      } catch {}
+      const prev = box.style.outline;
+      box.style.outline = '2px dashed #16a34a';
+      setTimeout(() => { box.style.outline = prev; }, 1400);
+    };
+    const fireEvents = (el) => {
+      try { el.dispatchEvent(new Event('focus')); } catch {}
+      try { el.dispatchEvent(new Event('keydown', { bubbles: true })); } catch {}
+      try {
+        el.dispatchEvent(typeof InputEvent === 'function'
+          ? new InputEvent('input', { bubbles: true, inputType: 'insertText' })
+          : new Event('input', { bubbles: true }));
+      } catch { try { el.dispatchEvent(new Event('input', { bubbles: true })); } catch {} }
+      try { el.dispatchEvent(new Event('keyup', { bubbles: true })); } catch {}
+      try { el.dispatchEvent(new Event('change', { bubbles: true })); } catch {}
+      try { el.dispatchEvent(new Event('blur')); } catch {}
+      try { el.dispatchEvent(new Event('focusout', { bubbles: true })); } catch {}
+    };
+    const setInputVal = (el, val) => {
+      const prev = el.value;
+      const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const desc = Object.getOwnPropertyDescriptor(proto, 'value');
+      if (desc?.set) desc.set.call(el, val); else el.value = val;
+      if (el._valueTracker) try { el._valueTracker.setValue(prev === val ? '' : prev); } catch {}
+      fireEvents(el);
+      flashEl(el);
+    };
+    const setSelectDOB = (el, part, val) => {
+      const opts = [...el.options];
+      let hit = null;
+      if (part === 'dobM') {
+        const mm = val.padStart(2, '0'), mr = MONTHS.find((x) => x[0] === mm);
+        hit = opts.find((o) => {
+          const ov = NM(EN(o.value)).trim().toLowerCase(), ot = NM(EN(o.text)).trim().toLowerCase();
+          return ov === mm || ov === String(+mm) || ot === mm || ot === String(+mm) ||
+            (mr && (new RegExp(mr[1], 'i').test(ot) || new RegExp(mr[2]).test(ot) || new RegExp(mr[1], 'i').test(ov)));
+        });
+      } else {
+        const num = String(+val);
+        hit = opts.find((o) => {
+          const ov = EN(o.value).trim(), ot = EN(o.text).trim();
+          return ov === val || ov === num || ot === val || ot === num;
+        });
+      }
+      if (hit) {
+        const prev = el.value; el.value = hit.value; hit.selected = true;
+        if (el._valueTracker) try { el._valueTracker.setValue(prev); } catch {}
+        fireEvents(el); flashEl(el);
+        return true;
+      }
+      return false;
+    };
+    const fmtDateForEl = (el, dobObj, fb) => {
+      if (!dobObj) return fb;
+      if (el.type === 'date') return dobObj.iso;
+      const ph = (el.placeholder || '').toLowerCase();
+      if (/yyyy[-\/]mm[-\/]dd/.test(ph)) return dobObj.iso.replace(/-/g, ph.includes('/') ? '/' : '-');
+      if (/mm[-\/]dd[-\/]yyyy/.test(ph)) { const sep = ph.includes('/') ? '/' : '-'; return dobObj.m + sep + dobObj.d + sep + dobObj.y; }
+      if (/dd-mm-yyyy/.test(ph)) return dobObj.dash;
+      return dobObj.dmy;
+    };
+
+    // --- UI ---
+    const root = D.createElement('div');
+    root.id = ROOT_ID;
+    root.style.cssText = 'position:fixed;top:0;left:0;width:0;height:0;z-index:2147483647;';
+    (D.body || D.documentElement).appendChild(root);
+
+    const style = D.createElement('style');
+    style.textContent =
+      `#${ROOT_ID} *{box-sizing:border-box!important;font-family:system-ui,-apple-system,"Segoe UI",Arial,sans-serif!important;-webkit-tap-highlight-color:transparent;letter-spacing:normal;text-transform:none}` +
+      `#nb4-pill{position:fixed;bottom:18px;right:14px;background:#0f172a;color:#fff;border:2px solid #22c55e;border-radius:99px;padding:10px 16px;font-size:13px;font-weight:700;box-shadow:0 8px 24px rgba(15,23,42,.35);touch-action:none;display:none;user-select:none;cursor:pointer;line-height:1.2}` +
+      `#nb4-card{position:fixed;top:8px;right:8px;width:334px;max-width:95vw;background:#fff;color:#0f172a;border:1.5px solid #cbd5e1;border-radius:14px;box-shadow:0 16px 42px rgba(15,23,42,.34);overflow:hidden;display:flex;flex-direction:column;margin:0;padding:0}` +
+      `#nb4-hdr{background:linear-gradient(135deg,#0f172a,#1e293b);color:#fff;padding:8px 10px;display:flex;align-items:center;justify-content:space-between;touch-action:none;user-select:none;cursor:move;margin:0}` +
+      `.nb4-ttl{font-size:13px;font-weight:800;display:flex;align-items:center;gap:6px;color:#fff;margin:0}` +
+      `.nb4-badge{font-size:9.5px;background:#22c55e;color:#052e16;padding:1px 6px;border-radius:99px;font-weight:800}` +
+      `.nb4-hbtns{display:flex;gap:5px}` +
+      `.nb4-ib{background:rgba(255,255,255,.16);color:#fff;border:0;border-radius:7px;width:27px;height:27px;font-size:16px;line-height:1;cursor:pointer;display:grid;place-items:center;padding:0;margin:0}` +
+      `#nb4-body{padding:8px 9px 9px;max-height:80vh;overflow-y:auto;-webkit-overflow-scrolling:touch;display:flex;flex-direction:column;gap:6px;background:#fff}` +
+      `#nb4-raw{width:100%;height:48px;border:1.5px solid #cbd5e1;border-radius:8px;padding:5px 7px;font-size:11.5px;color:#0f172a;background:#f8fafc;resize:vertical;outline:0;margin:0;line-height:1.25}` +
+      `#nb4-raw:focus{border-color:#16a34a;background:#fff}` +
+      `.nb4-bar{display:flex;gap:5px;align-items:center}` +
+      `.nb4-btn{min-height:34px;border:0;border-radius:8px;font-size:12px;font-weight:800;cursor:pointer;padding:0 10px;display:inline-flex;align-items:center;justify-content:center;gap:4px;margin:0;line-height:1}` +
+      `.nb4-p{flex:1;background:#2563eb;color:#fff}` +
+      `.nb4-c{background:#e2e8f0;color:#0f172a;padding:0 11px}` +
+      `.nb4-seg{display:flex;background:#f1f5f9;border-radius:8px;padding:2px;border:1px solid #cbd5e1}` +
+      `.nb4-seg button{border:0;background:transparent;padding:5px 8px;font-size:11px;font-weight:800;color:#475569;border-radius:6px;cursor:pointer;margin:0;line-height:1}` +
+      `.nb4-seg button.on{background:#0f172a;color:#fff}` +
+      `.nb4-fields{display:flex;flex-direction:column;gap:3px}` +
+      `.nb4-row{display:flex;align-items:center;gap:4px;margin:0}` +
+      `.nb4-row label{width:98px;font-size:10px;font-weight:700;color:#334155;flex-shrink:0;line-height:1.15;margin:0;display:flex;align-items:center;gap:3px;flex-wrap:wrap}` +
+      `.nb4-tag{font-size:8px;background:#dbeafe;color:#1d4ed8;padding:1px 4px;border-radius:4px;font-weight:800;display:none}` +
+      `.nb4-tag.exp{background:#fef3c7;color:#92400e}` +
+      `.nb4-tag.show{display:inline-block}` +
+      `.nb4-row input{flex:1;min-width:0;padding:4px 6px;border:1px solid #cbd5e1;border-radius:6px;font-size:11.5px;color:#0f172a;background:#fff;outline:0;margin:0;height:26px;line-height:1.2}` +
+      `.nb4-row input:focus{border-color:#16a34a}` +
+      `.nb4-pk{width:26px;height:26px;border:1px solid #cbd5e1;background:#f8fafc;border-radius:6px;font-size:11px;cursor:pointer;flex-shrink:0;padding:0;display:grid;place-items:center;margin:0}` +
+      `.nb4-pk.on{background:#f59e0b;border-color:#d97706;color:#fff}` +
+      `.nb4-msec{background:#f0fdf4;border:1px solid #bbf7d0;border-radius:9px;padding:6px 7px;display:flex;flex-direction:column;gap:4px}` +
+      `.nb4-mhdr{display:flex;justify-content:space-between;align-items:center;font-size:10.5px;font-weight:800;color:#166534}` +
+      `.nb4-rf{border:0;background:#dcfce7;color:#166534;border-radius:6px;padding:2px 7px;font-size:10.5px;font-weight:800;cursor:pointer;margin:0}` +
+      `.nb4-chips{display:flex;flex-wrap:wrap;gap:5px}` +
+      `.nb4-chip{min-height:34px;flex:1;min-width:58px;border:0;border-radius:8px;background:#16a34a;color:#fff;font-size:12px;font-weight:800;padding:4px 8px;cursor:pointer;box-shadow:0 2px 6px rgba(22,163,74,.25);margin:0}` +
+      `.nb4-chip:active{transform:scale(.96);background:#15803d}` +
+      `.nb4-chip.empty{background:#64748b;box-shadow:none}` +
+      `.nb4-chip small{font-weight:600;opacity:.9;font-size:10px;margin-left:3px}` +
+      `.nb4-foot{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:10.5px;color:#475569}` +
+      `.nb4-foot label{display:flex;align-items:center;gap:4px;cursor:pointer;font-weight:600;margin:0}` +
+      `#nb4-st{padding:5px 8px;border-radius:7px;font-size:10.5px;font-weight:700;background:#eff6ff;color:#1e40af;border:1px solid #bfdbfe;line-height:1.3}` +
+      `#nb4-st.ok{background:#f0fdf4;color:#166534;border-color:#bbf7d0}` +
+      `#nb4-st.warn{background:#fffbeb;color:#92400e;border-color:#fde68a}`;
+    root.appendChild(style);
+
+    const shell = D.createElement('div');
+    shell.innerHTML =
+      `<div id="nb4-pill">⚡ NID/BC</div>` +
+      `<div id="nb4-card">` +
+      `<div id="nb4-hdr"><div class="nb4-ttl">NID / BC Filler <span class="nb4-badge">v${VER}</span></div>` +
+      `<div class="nb4-hbtns"><button class="nb4-ib" id="nb4-min" title="Minimize">−</button><button class="nb4-ib" id="nb4-cls" title="Close">×</button></div></div>` +
+      `<div id="nb4-body">` +
+      `<textarea id="nb4-raw" placeholder="NID বা Birth Certificate-এর সব তথ্য এখানে Paste করুন..."></textarea>` +
+      `<div class="nb4-bar">` +
+      `<button class="nb4-btn nb4-p" id="nb4-paste">1. Paste &amp; Read</button>` +
+      `<button class="nb4-btn nb4-c" id="nb4-clr">Clear</button>` +
+      `<div class="nb4-seg" title="ID Type"><button id="nb4-t-nid" class="on">NID</button><button id="nb4-t-brn">BC</button></div>` +
+      `</div>` +
+      `<div class="nb4-fields" id="nb4-fields"></div>` +
+      `<div class="nb4-msec">` +
+      `<div class="nb4-mhdr"><span>2. One-Click Fill Member (ফাঁকা ঘর)</span><button class="nb4-rf" id="nb4-rf">↻ Refresh</button></div>` +
+      `<div class="nb4-chips" id="nb4-chips"></div>` +
+      `</div>` +
+      `<div class="nb4-foot"><label><input type="checkbox" id="nb4-empty" checked> শুধু ফাঁকা ঘর পূরণ</label><span id="nb4-cnt"></span></div>` +
+      `<div id="nb4-st">Ready! 1. Paste &amp; Read → 2. Member বাটনে ক্লিক করুন।</div>` +
+      `</div></div>`;
+    root.appendChild(shell);
+
+    const $ = (id) => D.getElementById(id);
+    const card = $('nb4-card'), pill = $('nb4-pill'), rawEl = $('nb4-raw'), stEl = $('nb4-st');
+    const chipsBox = $('nb4-chips'), cntEl = $('nb4-cnt');
+    const inputs = {}, tags = {};
+    let currentDob = null, idType = 'NID', rawId13 = '', pickKey = null, memberGroups = [], debounceTimer = null;
+
+    const setStatus = (text, kind) => { stEl.textContent = text; stEl.className = kind || ''; };
+    const setTag = (key, txt, exp) => {
+      const tg = tags[key]; if (!tg) return;
+      if (txt) { tg.textContent = txt; tg.className = 'nb4-tag show' + (exp ? ' exp' : ''); }
+      else { tg.textContent = ''; tg.className = 'nb4-tag'; }
+    };
+
+    const syncNid13 = (silent) => {
+      const dob = parseDOB(inputs.dob.value) || currentDob;
+      if (dob) currentDob = dob;
+      const curDigits = EN(inputs.idNo.value).replace(/\D/g, '');
+      const base = (rawId13 && curDigits.length === 17 && curDigits.endsWith(rawId13)) ? rawId13 : curDigits;
+      if (idType === 'NID' && base.length === 13 && dob && dob.y) {
+        const exp = expandNid13(base, dob.y, 'NID');
+        if (exp.expanded) {
+          rawId13 = exp.raw13;
+          inputs.idNo.value = exp.value;
+          setTag('idNo', '13→17', true);
+          if (!silent) setStatus('13-digit NID-এর সামনে ' + dob.y + ' যোগ করে 17-digit করা হয়েছে।', 'ok');
+        }
+      } else if (idType === 'BRN' && rawId13 && curDigits === (dob?.y || '') + rawId13) {
+        inputs.idNo.value = rawId13;
+        setTag('idNo', '');
+      }
+    };
+
+    const setIdType = (t) => {
+      idType = t === 'BRN' ? 'BRN' : 'NID';
+      $('nb4-t-nid').classList.toggle('on', idType === 'NID');
+      $('nb4-t-brn').classList.toggle('on', idType === 'BRN');
+      syncNid13(false);
+    };
+    $('nb4-t-nid').onclick = () => setIdType('NID');
+    $('nb4-t-brn').onclick = () => setIdType('BRN');
+
+    const fieldsBox = $('nb4-fields');
+    FIELDS.forEach(([key, label, ph]) => {
+      const row = D.createElement('div'); row.className = 'nb4-row';
+      const lb = D.createElement('label');
+      const sp = D.createElement('span'); sp.textContent = label;
+      const tg = D.createElement('span'); tg.className = 'nb4-tag';
+      tags[key] = tg;
+      lb.append(sp, tg);
+      const inp = D.createElement('input'); inp.type = 'text'; inp.placeholder = ph;
+      inputs[key] = inp;
+      const pk = D.createElement('button'); pk.className = 'nb4-pk'; pk.textContent = '🎯'; pk.title = 'বক্সে নিজে ট্যাপ করে বসান';
+      pk.onclick = () => {
+        root.querySelectorAll('.nb4-pk').forEach((b) => b.classList.remove('on'));
+        if (pickKey === key) { pickKey = null; setStatus('Cancelled.'); }
+        else { pickKey = key; pk.classList.add('on'); setStatus('ফর্মের "' + label + '" ঘরে ট্যাপ করুন...', 'warn'); }
+      };
+      row.append(lb, inp, pk);
+      fieldsBox.appendChild(row);
+    });
+
+    [['nameBn', 'nameEn'], ['fatherBn', 'fatherEn'], ['motherBn', 'motherEn']].forEach(([bnK, enK]) => {
+      inputs[bnK].onblur = () => {
+        if (inputs[bnK].value.trim() && !inputs[enK].value.trim()) {
+          const tr = bnToEnName(inputs[bnK].value);
+          if (tr) { inputs[enK].value = tr; setTag(enK, 'Auto'); }
+        }
+      };
+      inputs[enK].oninput = () => setTag(enK, '');
+    });
+    inputs.dob.onblur = () => syncNid13(false);
+    inputs.idNo.onblur = () => {
+      const d = EN(inputs.idNo.value).replace(/\D/g, '');
+      if (d.length === 13) rawId13 = d;
+      else if (d.length !== 17) { rawId13 = ''; setTag('idNo', ''); }
+      syncNid13(false);
+    };
+
+    const getLiveData = () => {
+      const dob = parseDOB(inputs.dob.value) || currentDob;
+      if (dob) currentDob = dob;
+      let idNo = EN(inputs.idNo.value).replace(/\D/g, '');
+      if (idType === 'NID' && idNo.length === 13 && dob?.y) {
+        const exp = expandNid13(idNo, dob.y, 'NID');
+        if (exp.expanded) { rawId13 = exp.raw13; idNo = exp.value; inputs.idNo.value = idNo; setTag('idNo', '13→17', true); }
+      }
+      const ensureEn = (bnVal, enVal, enKey) => {
+        if (enVal) return enVal;
+        if (!bnVal) return '';
+        const tr = bnToEnName(bnVal);
+        if (tr) { inputs[enKey].value = tr; setTag(enKey, 'Auto'); }
+        return tr;
+      };
+      const nameBn = inputs.nameBn.value.trim();
+      const fatherBn = inputs.fatherBn.value.trim();
+      const motherBn = inputs.motherBn.value.trim();
+      return {
+        nameBn, nameEn: ensureEn(nameBn, inputs.nameEn.value.trim(), 'nameEn'),
+        fatherBn, fatherEn: ensureEn(fatherBn, inputs.fatherEn.value.trim(), 'fatherEn'),
+        motherBn, motherEn: ensureEn(motherBn, inputs.motherEn.value.trim(), 'motherEn'),
+        dob: dob ? dob.dmy : inputs.dob.value.trim(),
+        dobObj: dob, idNo, idType
+      };
+    };
+
+    const pickValForKey = (k, data) => {
+      if (k === 'nameBn') return data.nameBn;
+      if (k === 'nameEn') return data.nameEn;
+      if (k === 'nameAny') return data.nameBn || data.nameEn;
+      if (k === 'fatherBn') return data.fatherBn;
+      if (k === 'fatherEn') return data.fatherEn;
+      if (k === 'fatherAny') return data.fatherBn || data.fatherEn;
+      if (k === 'motherBn') return data.motherBn;
+      if (k === 'motherEn') return data.motherEn;
+      if (k === 'motherAny') return data.motherBn || data.motherEn;
+      if (k === 'nid') return data.idType === 'NID' ? data.idNo : '';
+      if (k === 'brn') return data.idType === 'BRN' ? data.idNo : '';
+      if (k === 'idBoth') return data.idNo;
+      if (k === 'dob') return data.dob;
+      if (k === 'dobD') return data.dobObj ? data.dobObj.d : '';
+      if (k === 'dobM') return data.dobObj ? data.dobObj.m : '';
+      if (k === 'dobY') return data.dobObj ? data.dobObj.y : '';
+      return '';
+    };
+
+    const fillGroup = (group) => {
+      const data = getLiveData();
+      const emptyOnly = $('nb4-empty').checked;
+      if (!KEYS.some((k) => Boolean(data[k]))) {
+        setStatus('আগে 1. Paste & Read বাটনে চাপুন বা তথ্য paste করুন।', 'warn');
+        return;
+      }
+      flashBox(group.box);
+      let filled = 0, skipped = 0, lenWarn = false;
+
+      group.items.forEach(({ el, doc }) => {
+        if (el.disabled || el.readOnly) return;
+        const k = classifyInput(el, doc);
+        if (!k) return;
+        const val = pickValForKey(k, data);
+        if (!val) return;
+        const curVal = el.tagName === 'SELECT'
+          ? (el.options[el.selectedIndex] && !/select|choose|নির্বাচন|বাছাই/i.test(el.options[el.selectedIndex].text) ? String(el.value || '').trim() : '')
+          : String(el.value || '').trim();
+        if (emptyOnly && curVal) { skipped++; return; }
+        if (el.tagName === 'SELECT') {
+          if ((k === 'dobD' || k === 'dobM' || k === 'dobY') && setSelectDOB(el, k, val)) filled++;
+          return;
+        }
+        const finalVal = k === 'dob' ? fmtDateForEl(el, data.dobObj, val) : val;
+        if (el.maxLength > 0 && finalVal.length > el.maxLength && (k === 'nid' || k === 'brn' || k === 'idBoth')) lenWarn = true;
+        setInputVal(el, finalVal);
+        filled++;
+      });
+
+      refreshMembers();
+      if (filled > 0) {
+        const extra = (skipped ? ' · ' + skipped + 'টি আগে পূরণ' : '') + (lenWarn ? ' · (maxLength চেক করুন)' : '');
+        setStatus('✓ ' + group.label + ': ' + filled + 'টি ঘর পূরণ হয়েছে!' + extra, 'ok');
+      } else if (skipped > 0) {
+        setStatus(group.label + '-এর সব ঘর আগে থেকেই পূরণ আছে।', 'warn');
+      } else {
+        setStatus(group.label + '-এ কোনো মিল পাওয়া যায়নি। 🎯 দিয়ে বক্সে ট্যাপ করুন।', 'warn');
+      }
+    };
+
+    const refreshMembers = () => {
+      memberGroups = detectMembers();
+      chipsBox.innerHTML = '';
+      if (!memberGroups.length) {
+        chipsBox.innerHTML = '<span style="font-size:11px;color:#64748b">কোনো ফর্ম বক্স পাওয়া যায়নি (ফর্ম খুলে ↻ Refresh চাপুন)।</span>';
+        cntEl.textContent = '';
+        return;
+      }
+      memberGroups.forEach((g) => {
+        const btn = D.createElement('button');
+        btn.className = 'nb4-chip' + (g.emptyCount === 0 ? ' empty' : '');
+        btn.innerHTML = ES(g.label) + '<small>(' + g.emptyCount + ')</small>';
+        btn.onclick = () => fillGroup(g);
+        chipsBox.appendChild(btn);
+      });
+      cntEl.textContent = memberGroups.length + ' member';
+    };
+
+    const applyParsed = (raw) => {
+      const p = parseNIDorBC(raw);
+      let cnt = 0;
+      KEYS.forEach((k) => { inputs[k].value = p[k] || ''; setTag(k, ''); if (p[k]) cnt++; });
+      currentDob = p.dobObj;
+      rawId13 = p.rawId13 || '';
+      setIdType(p.idType);
+      p.autoEn.forEach((k) => setTag(k, 'Auto'));
+      if (p.nidExpanded) setTag('idNo', '13→17', true);
+      refreshMembers();
+
+      if (cnt) {
+        const notes = [];
+        if (p.nidExpanded) notes.push('13→17d');
+        if (p.autoEn.length) notes.push('Auto EN: ' + p.autoEn.length);
+        const miss = [];
+        if (!p.nameBn) miss.push('BN নাম');
+        if (!p.dob) miss.push('DOB');
+        if (!p.idNo) miss.push('ID');
+        setStatus(
+          cnt + '/8 ready (' + p.idType + (notes.length ? ', ' + notes.join(', ') : '') + ')' +
+          (miss.length ? ' · বাকি: ' + miss.join(', ') : '') + ' → Member বাটনে ক্লিক করুন।',
+          cnt >= 4 ? 'ok' : 'warn'
+        );
+      } else {
+        setStatus('তথ্য শনাক্ত হয়নি। NID বা Birth Certificate-এর লেখা copy করুন।', 'warn');
+      }
+    };
+
+    rawEl.oninput = () => { clearTimeout(debounceTimer); debounceTimer = setTimeout(() => { if (rawEl.value.trim()) applyParsed(rawEl.value); }, 110); };
+    rawEl.onpaste = () => { clearTimeout(debounceTimer); setTimeout(() => applyParsed(rawEl.value), 30); };
+
+    $('nb4-paste').onclick = async () => {
+      try {
+        const txt = await navigator.clipboard.readText();
+        if (!txt) { setStatus('Clipboard খালি! আগে তথ্য কপি করুন।', 'warn'); return; }
+        rawEl.value = txt;
+        applyParsed(txt);
+      } catch {
+        rawEl.focus();
+        setStatus('উপরের বক্সে চেপে ধরে Paste করুন।', 'warn');
+      }
+    };
+    $('nb4-clr').onclick = () => {
+      rawEl.value = ''; currentDob = null; rawId13 = '';
+      KEYS.forEach((k) => { inputs[k].value = ''; setTag(k, ''); });
+      setStatus('Clear হয়েছে। পরের সদস্যের তথ্য Paste করুন।');
+      refreshMembers();
+    };
+    $('nb4-rf').onclick = () => { refreshMembers(); setStatus(memberGroups.length + 'টি Member সেকশন পাওয়া গেছে।'); };
+
+    const attachedDocs = new Set();
+    const onDocClick = (e) => {
+      if (!pickKey || root.contains(e.target)) return;
+      const doc = e.target.ownerDocument || D;
+      let t = e.target;
+      if (t.tagName === 'LABEL' && t.htmlFor) t = doc.getElementById(t.htmlFor) || t;
+      if (!t || !t.matches || !t.matches(CTRL_SEL)) return;
+      e.preventDefault(); e.stopPropagation();
+      const data = getLiveData();
+      const val = pickKey === 'idNo' ? data.idNo : pickValForKey(pickKey, data);
+      if (!val) setStatus('এই ঘরে বসানোর মতো তথ্য নেই।', 'warn');
+      else if (t.tagName === 'SELECT') {
+        const part = classifyInput(t, doc);
+        if (part === 'dobD' || part === 'dobM' || part === 'dobY') setSelectDOB(t, part, pickValForKey(part, data));
+      } else {
+        setInputVal(t, pickKey === 'dob' ? fmtDateForEl(t, data.dobObj, val) : val);
+        setStatus('✓ নির্বাচিত ঘরে বসানো হয়েছে।', 'ok');
+      }
+      pickKey = null; root.querySelectorAll('.nb4-pk').forEach((b) => b.classList.remove('on'));
+      refreshMembers();
+    };
+    const bindDocListeners = () => {
+      const docs = [D];
+      D.querySelectorAll('iframe').forEach((fr) => { try { if (fr.contentDocument) docs.push(fr.contentDocument); } catch {} });
+      docs.forEach((doc) => { if (!attachedDocs.has(doc)) { doc.addEventListener('click', onDocClick, true); attachedDocs.add(doc); } });
+    };
+    bindDocListeners();
+
+    const makeDrag = (el, handle, onTap) => {
+      let down = false, moved = false, sx = 0, sy = 0, ox = 0, oy = 0;
+      handle.onpointerdown = (e) => {
+        if (handle === $('nb4-hdr') && e.target.closest('button')) return;
+        down = true; moved = false; sx = e.clientX; sy = e.clientY;
+        const r = el.getBoundingClientRect(); ox = r.left; oy = r.top;
+        el.style.right = el.style.bottom = 'auto'; el.style.left = ox + 'px'; el.style.top = oy + 'px';
+        handle.setPointerCapture?.(e.pointerId);
+      };
+      handle.onpointermove = (e) => {
+        if (!down) return;
+        const dx = e.clientX - sx, dy = e.clientY - sy;
+        if (Math.abs(dx) > 5 || Math.abs(dy) > 5) moved = true;
+        const r = el.getBoundingClientRect();
+        el.style.left = Math.max(4, Math.min(innerWidth - r.width - 4, ox + dx)) + 'px';
+        el.style.top = Math.max(4, Math.min(innerHeight - 40, oy + dy)) + 'px';
+      };
+      handle.onpointerup = () => { if (down && !moved && onTap) onTap(); down = false; };
+    };
+    makeDrag(card, $('nb4-hdr'));
+    makeDrag(pill, pill, () => { pill.style.display = 'none'; card.style.display = 'flex'; refreshMembers(); bindDocListeners(); });
+    $('nb4-min').onclick = () => { card.style.display = 'none'; pill.style.display = 'block'; };
+    $('nb4-cls').onclick = () => { card.style.display = 'none'; pill.style.display = 'none'; pickKey = null; };
+
+    window._nb4Toggle = () => {
+      const open = card.style.display === 'none';
+      card.style.display = open ? 'flex' : 'none';
+      pill.style.display = 'none';
+      if (open) { refreshMembers(); bindDocListeners(); }
+    };
+    window._nb4Cleanup = () => {
+      attachedDocs.forEach((doc) => { try { doc.removeEventListener('click', onDocClick, true); } catch {} });
+      clearTimeout(debounceTimer);
+      root.remove();
+    };
+
+    refreshMembers();
+  } catch (err) {
+    alert('NID/BC Filler v4 error: ' + err);
+  }
+})();
