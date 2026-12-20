@@ -2,7 +2,7 @@
   try {
     const D = document;
     const ROOT_ID = 'nidbc-v6-root';
-    const VER = '6.0';
+    const VER = '6.1';
 
     const existing = D.getElementById(ROOT_ID);
     if (existing && window._nb6Ver === VER && window._nb6Toggle) {
@@ -553,8 +553,8 @@
 
     const RE_BAD_NAME = NMR(/user\s*name|username|file\s*name|bank|account|branch|nominee|school|college|institute|registrar|office|union|upazila|district|division|ward|village|mouza|post|relation|খানা\s*প্রধান|সম্পর্ক|কার্যক্রম|ইউনিয়ন|উপজেলা|জেলা|বিভাগ|ব্যাংক|হিসাব|শাখা|নমিনি|বিদ্যালয়|প্রতিষ্ঠান|কার্যালয়|রেজিস্ট্রার|ওয়ার্ড|গ্রাম|মৌজা|ডাকঘর|পোস্ট/);
     const RE_REL_BAD = NMR(/(?:^|[^a-z])(?:nid|brn|dob)(?:$|[^a-z])|national\s*id|এন\s*আই\s*ডি|জাতিয়\s*পরিচ|পরিচিতি|পরিচয়|birth\s*reg|জন্ম|date\s*of\s*birth|phone|mobile|মোবাইল|ফোন|age|বয়স|nationality|জাতিয়তা/);
-    const RE_IS_NID = NMR(/(?:^|[^a-z])nid(?:$|[^a-z])|national\s*id|smart\s*card|voter\s*id|identity|এন\s*আই\s*ডি|জাতিয়\s*পরিচ|পরিচয়পত্র|পরিচিতি/);
-    const RE_IS_BRN = NMR(/(?:^|[^a-z])brn(?:$|[^a-z])|birth\s*reg|birth\s*cert|জন্ম\s*নিবন্ধন|নিবন্ধন\s*নং|নিবন্ধন\s*নম্বর/);
+    const RE_IS_NID = NMR(/(?:^|[^a-z])nid(?:$|[^a-z])|national\s*id|smart\s*card|voter\s*id|identity|এন\s*আই\s*ডি|জাতিয়\s*পরিচ|জাতীয়\s*পরিচ|জাতীয়\s*পরিচ|পরিচয়পত্র|পরিচয়পত্র|পরিচিতি/);
+    const RE_IS_BRN = NMR(/(?:^|[^a-z])brn(?:$|[^a-z])|birth\s*reg|birth\s*cert|জন্ম\s*নিবন্ধন|জন্মনিবন্ধন|জন্ম\s*সনদ|নিবন্ধন\s*নং|নিবন্ধন\s*নম্বর/);
     const RE_IS_FATHER = NMR(/father|পিতা|বাবা/);
     const RE_IS_MOTHER = NMR(/mother|মাতা/);
     const RE_IS_SPOUSE = NMR(/spouse|husband|wife|স্বামি|স্ত্রি/);
@@ -564,7 +564,7 @@
     const RE_IS_RELATION = NMR(/relation|সম্পর্ক|খানা\s*প্রধান|ভাতা\s*কার্যক্রম/);
     const RE_IS_DOB = NMR(/(?:^|[^a-z])dob(?:$|[^a-z])|date\s*of\s*birth|dateofbirth|birth\s*date|birthdate|জন্ম[\s\-]*তারিখ|জন্মতারিখ/);
     const RE_IS_BPLACE = NMR(/birth\s*place|place\s*of\s*birth|জন্ম\s*স্থান|জন্মস্থান|registration\s*date|issue\s*date|নিবন্ধনের\s*তারিখ|প্রদানের\s*তারিখ|মৃত্যু/);
-    const RE_IS_NAME = NMR(/name|নাম/);
+    const RE_IS_NAME = NMR(/name|নাম|পূর্ণ\s*নাম|সম্পূর্ণ\s*নাম/);
 
     // Avoid classifying helper/garbage text as a field label
     const isJunkLabel = (tx) => {
@@ -665,60 +665,66 @@
     const getHintChannels = (el, doc = el.ownerDocument || D) => {
       const rootNode = (el.getRootNode && el.getRootNode()) || doc;
       const lbls = [];
-      const addLbl = (tx) => { tx = (tx || '').replace(/\s+/g, ' ').trim(); if (!isJunkLabel(tx) && !lbls.includes(tx)) lbls.push(tx); };
-
-      // 1. aria-labelledby
+      const addLbl = (tx, force = false) => {
+        tx = String(tx || '').replace(/\s+/g, ' ').trim();
+        if (isJunkLabel(tx) || lbls.includes(tx)) return;
+        const clean = cleanHint(tx).toLowerCase();
+        // Keep meaningful field labels, not nearby explanatory paragraphs.
+        if (force || classifyText(tx, clean)) lbls.push(tx);
+      };
+      const byId = (id) => {
+        try { return (rootNode.getElementById && rootNode.getElementById(id)) || doc.getElementById(id); } catch { return null; }
+      };
+      // Explicit accessible associations.
       const lby = el.getAttribute('aria-labelledby');
-      if (lby) lby.split(/\s+/).forEach((id) => {
-        try {
-          const nd = (rootNode.getElementById && rootNode.getElementById(id)) || doc.getElementById(id);
-          if (nd) addLbl(getText(nd));
-        } catch {}
-      });
-      // 2. <label for="id"> (inside same rootNode or doc)
+      if (lby) lby.split(/\s+/).forEach((id) => { const nd = byId(id); if (nd) addLbl(getText(nd), true); });
+      const described = el.getAttribute('aria-describedby');
+      if (described) described.split(/\s+/).forEach((id) => { const nd = byId(id); if (nd) addLbl(getText(nd)); });
       if (el.id) {
         try {
           const q = 'label[for="' + CSS.escape(el.id) + '"]';
           const lb = (rootNode.querySelector && rootNode.querySelector(q)) || doc.querySelector(q);
-          if (lb) addLbl(getText(lb));
+          if (lb) addLbl(getText(lb), true);
         } catch {}
       }
-      // 3. Wrapping <label>
-      const wl = el.closest('label');
-      if (wl) addLbl(getText(wl));
-      // 4. Table row header
-      const tr = el.closest('tr');
+      const wl = el.closest && el.closest('label');
+      if (wl) addLbl(getText(wl), true);
+
+      // Table and fieldset semantics.
+      const tr = el.closest && el.closest('tr');
       if (tr) {
         const visCtrls = [...tr.querySelectorAll(CTRL_SEL)].filter((x) => isNativeField(x) && isVisible(x));
-        if (visCtrls.length <= 2) {
-          const th = tr.querySelector('th,td:first-child');
-          if (th && !th.contains(el)) addLbl(getText(th));
-        }
+        if (visCtrls.length <= 2) { const th = tr.querySelector('th,td:first-child'); if (th && !th.contains(el)) addLbl(getText(th), true); }
       }
-      // 5. Walk up up to 6 ancestors checking VISIBLE controls only (fixes hidden Radix/React-Select/Datepicker inputs!)
-      let cur = el, depth = 0;
-      while (cur && depth < 6 && !lbls.length) {
-        const pv = cur.previousElementSibling;
-        if (pv && !isPopupEl(pv) && !pv.querySelector('input:not([type=hidden]),select,textarea,[role="combobox"]')) {
-          addLbl(getText(pv));
-          if (lbls.length) break;
+      const fs = el.closest && el.closest('fieldset');
+      if (fs) { const lg = fs.querySelector('legend'); if (lg) addLbl(getText(lg)); }
+
+      // Inspect nearby sibling labels in common Bootstrap, Ant, MUI and custom form layouts.
+      let cur = el;
+      for (let depth = 0; cur && depth < 7; depth++) {
+        const parent = cur.parentElement;
+        if (!parent || parent === doc.body || parent === doc.documentElement) break;
+        const siblings = [...parent.children];
+        for (const sib of siblings) {
+          if (sib === cur || sib.contains(el) || isPopupEl(sib)) continue;
+          if (sib.querySelector && sib.querySelector(CTRL_SEL)) continue;
+          const tx = getText(sib);
+          if (tx.length <= 100) addLbl(tx, false);
         }
-        const pr = cur.parentElement;
-        if (!pr || pr === doc.body || pr === doc.documentElement) break;
-        const visInPr = [...pr.querySelectorAll(CTRL_SEL)].filter((x) => x !== pr && !isPopupEl(x) && isVisible(x) && !(isCustomDropdown(x) && x.querySelector('input,select')));
-        if (visInPr.length > 1) break;
-        const directLbl = pr.querySelector(':scope>label,:scope>legend,:scope>div>label');
-        if (directLbl && !directLbl.contains(el)) { addLbl(getText(directLbl)); if (lbls.length) break; }
-        cur = pr; depth++;
-      }
-      // 6. Visual geometry fallback — GUARANTEES we catch the label directly above/left of ANY input!
-      let geoLabel = '';
-      if (!lbls.length) {
-        geoLabel = findLabelByGeometry(el, rootNode);
-        if (geoLabel) addLbl(geoLabel);
+        // Common label-like descendants directly inside the field wrapper.
+        try {
+          parent.querySelectorAll(':scope > label, :scope > legend, :scope > .form-label, :scope > .field-label, :scope > [class*="label"], :scope > [class*="Label"], :scope > mat-label').forEach((nd) => {
+            if (!nd.contains(el)) addLbl(getText(nd), true);
+          });
+        } catch {}
+        cur = parent;
       }
 
-      const rawAttrs = [el.name, el.id, el.getAttribute('aria-label'), el.getAttribute('data-label'), el.getAttribute('data-name')].filter(Boolean).join(' ');
+      // Geometry fallback: labels above or beside fields, including mobile stacked layouts.
+      const geoLabel = findLabelByGeometry(el, rootNode);
+      if (geoLabel) addLbl(geoLabel, true);
+
+      const rawAttrs = [el.name, el.id, el.getAttribute('aria-label'), el.getAttribute('data-label'), el.getAttribute('data-name'), el.getAttribute('data-testid')].filter(Boolean).join(' ');
       const rawPh = [el.placeholder, el.title, el.getAttribute('data-placeholder')].filter(Boolean).join(' ');
       return {
         labelRaw: lbls.join(' '),
@@ -748,7 +754,7 @@
       if (k) return { key: k, ch };
 
       // Retry geometry even if DOM found a non-matching label (e.g. a stray badge/hint!)
-      if (!ch.geoUsed) {
+      if (!ch.geoUsed || !classifyText(ch.labelRaw, ch.label)) {
         const gRaw = findLabelByGeometry(el, (el.getRootNode && el.getRootNode()) || doc);
         const gClean = cleanHint(gRaw).toLowerCase();
         k = classifyText(gRaw, gClean);
@@ -951,17 +957,20 @@
       });
     };
     const fireInputEvents = (el, val) => {
-      try { el.dispatchEvent(new Event('focus')); } catch {}
-      try { el.dispatchEvent(new Event('keydown', { bubbles: true })); } catch {}
+      const win = el.ownerDocument?.defaultView || window;
+      const Ev = win.Event || Event;
+      const IEv = win.InputEvent || (typeof InputEvent === 'function' ? InputEvent : null);
+      try { el.dispatchEvent(new Ev('focus')); } catch {}
+      try { el.dispatchEvent(new Ev('keydown', { bubbles: true })); } catch {}
       try {
-        el.dispatchEvent(typeof InputEvent === 'function'
-          ? new InputEvent('input', { bubbles: true, inputType: 'insertText', data: String(val) })
-          : new Event('input', { bubbles: true }));
-      } catch { try { el.dispatchEvent(new Event('input', { bubbles: true })); } catch {} }
-      try { el.dispatchEvent(new Event('keyup', { bubbles: true })); } catch {}
-      try { el.dispatchEvent(new Event('change', { bubbles: true })); } catch {}
-      try { el.dispatchEvent(new Event('blur')); } catch {}
-      try { el.dispatchEvent(new Event('focusout', { bubbles: true })); } catch {}
+        el.dispatchEvent(IEv
+          ? new IEv('input', { bubbles: true, inputType: 'insertText', data: String(val) })
+          : new Ev('input', { bubbles: true }));
+      } catch { try { el.dispatchEvent(new Ev('input', { bubbles: true })); } catch {} }
+      try { el.dispatchEvent(new Ev('keyup', { bubbles: true })); } catch {}
+      try { el.dispatchEvent(new Ev('change', { bubbles: true })); } catch {}
+      try { el.dispatchEvent(new Ev('blur')); } catch {}
+      try { el.dispatchEvent(new Ev('focusout', { bubbles: true })); } catch {}
     };
 
     const setInputVal = (el, val) => {
@@ -1299,10 +1308,12 @@
       if (data.idNo) radioSwitched = selectIdTypeRadio(scopeEl, group.doc, data.idType);
 
       // 2. Re-scan fresh controls right before filling (catches dynamically rendered forms!)
-      const activeItems = group.isSingle ? collectVisible(group.doc) : group.items;
+      const rescanned = collectVisible(group.doc);
+      const activeItems = group.isSingle ? rescanned : rescanned.filter((x) => group.box && group.box.contains(x.el));
+      const safeItems = activeItems.length ? activeItems : group.items;
 
       // 3. Fill all non-ID fields sequentially (await handles custom dropdown portals cleanly!)
-      for (const it of activeItems) {
+      for (const it of safeItems) {
         const k = it.key;
         if (!k || k === 'nid' || k === 'brn' || k === 'idBoth') continue;
         const res = await fillOneItem(it.el, it.doc, k, data, emptyOnly);
@@ -1342,7 +1353,7 @@
       } else if (skipped > 0) {
         setStatus('সব মিল পাওয়া ঘর (' + skipped + 'টি) আগে থেকেই পূরণ আছে। Overwrite করতে টিক উঠিয়ে দিন।', 'warn');
       } else {
-        setStatus('0 filled (Page:' + (group.totalFound || activeItems.length) + ' box, Match:' + (group.matchedCount || 0) + ') — উপরের ? বাটনে ট্যাপ করে রিপোর্ট কপি করুন।', 'warn');
+        setStatus('কোনো ঘর পূরণ হয়নি। শনাক্ত: ' + (group.matchedCount || 0) + '/' + (group.totalFound || safeItems.length) + '। Label/Dropdown না মিললে 🎯 দিয়ে নির্দিষ্ট ঘর বাছুন অথবা ? রিপোর্ট দেখুন।', 'warn');
       }
     };
 
@@ -1506,8 +1517,23 @@
     window._nb6Cleanup = () => {
       attachedDocs.forEach((doc) => { try { doc.removeEventListener('click', onDocClick, true); } catch {} });
       clearTimeout(debounceTimer);
+      try { formObserver.disconnect(); } catch {}
       root.remove();
     };
+
+    // Watch for SPA/React forms that appear after the bookmarklet is launched.
+    let scanQueued = false;
+    const formObserver = new MutationObserver((records) => {
+      const relevant = records.some((rec) => {
+        const target = rec.target;
+        if (root.contains(target)) return false;
+        return [...rec.addedNodes].some((n) => n.nodeType === 1 && !root.contains(n)) || rec.type === 'attributes';
+      });
+      if (!relevant || scanQueued) return;
+      scanQueued = true;
+      setTimeout(() => { scanQueued = false; try { bindDocListeners(); refreshMembers(); } catch {} }, 180);
+    });
+    try { formObserver.observe(D.body || D.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-label', 'aria-labelledby', 'placeholder', 'name', 'id', 'role'] }); } catch {}
 
     refreshMembers();
   } catch (err) {
