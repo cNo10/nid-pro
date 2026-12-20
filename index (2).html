@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NID / Birth Certificate Auto-Filler v5.0</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, "Segoe UI", Arial, sans-serif; }
+    body { margin: 0; background: #f1f5f9; color: #0f172a; padding: 18px 14px 40px; line-height: 1.5; }
+    .wrap { max-width: 680px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+    .hero { background: linear-gradient(135deg, #0f172a, #1e293b); color: #fff; padding: 20px; border-radius: 16px; box-shadow: 0 10px 28px rgba(15,23,42,.18); }
+    .hero h1 { margin: 0 0 6px; font-size: 21px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .badge { background: #22c55e; color: #052e16; font-size: 11px; padding: 2px 9px; border-radius: 99px; font-weight: 800; }
+    .hero p { margin: 0; color: #cbd5e1; font-size: 13.5px; }
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 16px; box-shadow: 0 4px 14px rgba(15,23,42,.05); }
+    .card h2 { margin: 0 0 10px; font-size: 15.5px; color: #0f172a; }
+    .bm-box { width: 100%; height: 82px; padding: 10px; border: 1.5px solid #cbd5e1; border-radius: 10px; font: 12px/1.4 monospace; background: #f8fafc; color: #0f172a; word-break: break-all; resize: none; }
+    .btn-row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+    button, .drag-link { border: 0; border-radius: 9px; padding: 10px 14px; font-size: 13px; font-weight: 700; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
+    .btn-green { background: #16a34a; color: #fff; }
+    .btn-blue { background: #2563eb; color: #fff; }
+    .btn-dark { background: #0f172a; color: #fff; }
+    .btn-amber { background: #d97706; color: #fff; }
+    .btn-gray { background: #e2e8f0; color: #0f172a; }
+    .status { font-size: 12.5px; font-weight: 700; color: #166534; margin-top: 8px; min-height: 18px; }
+    .sec-title { font-size: 13.5px; font-weight: 800; color: #0f172a; margin: 12px 0 6px; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px; }
+    .fg { margin-bottom: 9px; }
+    .fg label { display: block; font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 3px; }
+    .fg input[type=text], .fg select { width: 100%; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 13px; background: #fff; color: #0f172a; }
+    .radios { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; font-size: 13px; }
+    .radios label { display: flex; align-items: center; gap: 6px; cursor: pointer; font-weight: 600; color: #0f172a; }
+    code { background: #f1f5f9; padding: 1px 6px; border-radius: 5px; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="hero">
+      <h1>NID / Birth Certificate Filler <span class="badge">v5.0</span></h1>
+      <p>fc.bhata.gov.bd-এর exact ফর্ম অনুযায়ী তৈরি · 13→17 digit NID · Auto Bangla→English নাম · ধর্ম (ইসলাম), লিঙ্গ (নারী/পুরুষ), বৈবাহিক অবস্থা, ও NID/জন্মনিবন্ধন রেডিও auto select।</p>
+    </div>
+
+    <div class="card">
+      <h2>1. Bookmarklet Setup</h2>
+      <textarea id="bmCode" class="bm-box" readonly>javascript:(()=>{try{const u='https://cno10.github.io/nid-pro/nid-pro.js?t='+Date.now();fetch(u,{cache:'no-store'}).then(r=>{if(!r.ok)throw 'HTTP '+r.status;return r.text()}).then(c=>{const s=document.createElement('script');s.textContent=c;(document.head||document.documentElement).appendChild(s);s.remove()}).catch(e=>{const s=document.createElement('script');s.src=u;s.onerror=()=>alert('Load failed: '+e+'. Check cno10.github.io/nid-pro/nid-pro.js');(document.head||document.documentElement).appendChild(s)})}catch(x){alert('BM err: '+x)}})();</textarea>
+      <div class="btn-row">
+        <button class="btn-green" id="copyBtn">Copy Bookmarklet</button>
+        <a class="drag-link btn-dark" href="javascript:(()=>{try{const u='https://cno10.github.io/nid-pro/nid-pro.js?t='+Date.now();fetch(u,{cache:'no-store'}).then(r=>{if(!r.ok)throw 'HTTP '+r.status;return r.text()}).then(c=>{const s=document.createElement('script');s.textContent=c;(document.head||document.documentElement).appendChild(s);s.remove()}).catch(e=>{const s=document.createElement('script');s.src=u;s.onerror=()=>alert('Load failed: '+e+'. Check cno10.github.io/nid-pro/nid-pro.js');(document.head||document.documentElement).appendChild(s)})}catch(x){alert('BM err: '+x)}})();">NID/BC Fill (Drag)</a>
+        <button class="btn-blue" id="launchBtn">এই পেজেই টেস্ট করুন</button>
+      </div>
+      <div id="copySt" class="status"></div>
+      <p style="margin:8px 0 0;font-size:12.5px;color:#475569;">GitHub <code>cno10/nid-pro</code> repo-তে শুধু <code>nid-pro.js</code> ও <code>index.html</code> replace করে আপলোড করুন।</p>
+    </div>
+
+    <div class="card">
+      <h2>2. লাইভ টেস্ট ফর্ম (মৌলিক তথ্য / ব্যক্তিগত তথ্য / পরিচয়পত্র)</h2>
+      <div class="btn-row" style="margin-top:0">
+        <button class="btn-amber" id="sampleNid13">Sample 13-digit NID (মহিলা)</button>
+        <button class="btn-gray" id="sampleBrn">Sample জন্মনিবন্ধন</button>
+        <button class="btn-gray" id="clearDemo">Clear</button>
+      </div>
+      <div id="sampleSt" class="status"></div>
+
+      <div class="sec-title">মৌলিক তথ্য</div>
+      <div class="fg"><label>সম্পূর্ণ নাম বাংলায় লিখুন *</label><input type="text" /></div>
+      <div class="fg"><label>সম্পূর্ণ নাম ইংরেজিতে লিখুন *</label><input type="text" /></div>
+      <div class="fg"><label>খানাপ্রধানের সাথে সম্পর্ক *</label><select><option value="">নির্বাচন করুন</option><option value="self">নিজে</option><option value="wife">স্ত্রী</option><option value="son">ছেলে</option></select></div>
+
+      <div class="sec-title">ব্যক্তিগত তথ্য</div>
+      <div class="fg"><label>পিতার নাম (বাংলা) *</label><input type="text" /></div>
+      <div class="fg"><label>মাতার নাম (বাংলা) *</label><input type="text" /></div>
+      <div class="fg"><label>লিঙ্গ *</label><select><option value="">নির্বাচন করুন</option><option value="male">পুরুষ</option><option value="female">নারী</option><option value="other">তৃতীয় লিঙ্গ</option></select></div>
+      <div class="fg"><label>বৈবাহিক অবস্থা *</label><select><option value="">নির্বাচন করুন</option><option value="married">বিবাহিত</option><option value="unmarried">অবিবাহিত</option><option value="widowed">বিধবা/বিপত্নীক</option><option value="divorced">তালাকপ্রাপ্ত</option></select></div>
+      <div class="fg"><label>ধর্ম *</label><select><option value="">নির্বাচন করুন</option><option value="islam">ইসলাম</option><option value="hindu">হিন্দু</option><option value="christian">খ্রিস্টান</option><option value="buddhist">বৌদ্ধ</option><option value="other">অন্যান্য</option></select></div>
+      <div class="fg"><label>জন্ম তারিখ *</label><input type="text" placeholder="DD/MM/YYYY" /></div>
+
+      <div class="sec-title">পরিচয়পত্র</div>
+      <div class="radios">
+        <span style="font-size:12px;font-weight:700;color:#334155">পরিচয় পত্রের ধরন *</span>
+        <label><input type="radio" name="idType" value="nid" checked /> জাতীয় পরিচিতি নম্বর (এনআইডি)</label>
+        <label><input type="radio" name="idType" value="brn" /> জন্মনিবন্ধন নম্বর</label>
+      </div>
+      <div class="fg"><label id="idInputLbl">জাতীয় পরিচিতি নম্বর (এনআইডি)</label><input type="text" id="idInputBox" /></div>
+    </div>
+  </div>
+
+  <script>
+    const copyText = async (txt, el, msg) => {
+      try { await navigator.clipboard.writeText(txt); }
+      catch { const t = document.createElement('textarea'); t.value = txt; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); }
+      el.textContent = msg;
+    };
+    document.getElementById('copyBtn').onclick = () => copyText(document.getElementById('bmCode').value, document.getElementById('copySt'), '✓ Bookmarklet কপি হয়েছে!');
+    document.getElementById('launchBtn').onclick = () => {
+      const s = document.createElement('script');
+      s.src = './nid-pro.js?t=' + Date.now();
+      document.head.appendChild(s);
+    };
+    document.querySelectorAll('input[name=idType]').forEach((r) => {
+      r.onchange = () => {
+        document.getElementById('idInputLbl').textContent = r.value === 'brn' ? 'জন্মনিবন্ধন নম্বর' : 'জাতীয় পরিচিতি নম্বর (এনআইডি)';
+      };
+    });
+    document.getElementById('sampleNid13').onclick = () => copyText(
+`নাম: মোছাঃ সালমা বেগম
+পিতার নাম: মোঃ রহিম উদ্দিন
+মাতার নাম: মোছাঃ রাবেয়া বেগম
+স্বামী: মোঃ করিম উদ্দিন
+জন্ম তারিখ: ১৫ মে ১৯৮৮
+জাতীয় পরিচিতি নম্বর: ৬১২৩৪৫৬৭৮৯০১২`, document.getElementById('sampleSt'), '✓ Sample 13-digit NID কপি হয়েছে!');
+    document.getElementById('sampleBrn').onclick = () => copyText(
+`Birth Registration Number: 20156123456789012
+Date of Birth: 10 March 2015
+নাম: তানভীর আহমেদ
+পিতার নাম: মোঃ করিম উদ্দিন
+মাতার নাম: মোছাঃ সালমা বেগম
+পিতার জাতীয়তা: বাংলাদেশী`, document.getElementById('sampleSt'), '✓ Sample জন্মনিবন্ধন কপি হয়েছে!');
+    document.getElementById('clearDemo').onclick = () => {
+      document.querySelectorAll('.card input[type=text], .card select').forEach((el) => { el.value = ''; });
+    };
+  </script>
+</body>
+</html>
