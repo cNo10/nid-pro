@@ -2,7 +2,7 @@
   try {
     const D = document;
     const ROOT_ID = 'nidbc-v6-root';
-    const VER = '6.3';
+    const VER = '6.4';
 
     const existing = D.getElementById(ROOT_ID);
     if (existing && window._nb6Ver === VER && window._nb6Toggle) {
@@ -559,7 +559,7 @@
     const RE_IS_MOTHER = NMR(/mother|মাতা/);
     const RE_IS_SPOUSE = NMR(/spouse|husband|wife|স্বামি|স্ত্রি/);
     const RE_IS_GENDER = NMR(/(?:^|[^a-z])(?:gender|sex)(?:$|[^a-z])|লিঙ্গ/);
-    const RE_IS_YEARLY = NMR(/(?:^|[^a-z])yearly(?:$|[^a-z])|বার্ষিক/);
+    const RE_IS_YEARLY = NMR(/(?:^|[^a-z])(?:yearly(?:\s+income)?|annual(?:\s+income)?)(?:$|[^a-z])|বার্ষিক(?:\s*আয়)?|বাৎসরিক(?:\s*আয়)?/);
     const RE_IS_RELIGION = NMR(/(?:^|[^a-z])religion(?:$|[^a-z])|ধর্ম/);
     const RE_IS_MARITAL = NMR(/marital|বৈবাহিক/);
     const RE_IS_RELATION = NMR(/relation|সম্পর্ক|খানা\s*প্রধান|ভাতা\s*কার্যক্রম/);
@@ -1045,7 +1045,7 @@
     // Custom Dropdown (Radix / shadcn / Ant / MUI / Headless UI / Vue-Select) Auto-Clicker!
     const setCustomDropdown = async (el, doc, key, val) => {
       fireClick(el);
-      await sleep(45);
+      await sleep(15);
       const optSel = '[role="option"], [data-radix-collection-item], .ant-select-item-option, .p-dropdown-item, .select2-results__option, ul[role="listbox"] li, [role="listbox"] div, [role="menuitem"], .dropdown-item';
       let optNodes = [];
       for (let attempt = 0; attempt < 3; attempt++) {
@@ -1343,7 +1343,7 @@
           const fresh = (radioSwitched ? collectVisible(group.doc) : group.items).filter((x) => group.isSingle || !group.box || group.box.contains(x.el));
           idTargets = fresh.filter((x) => x.key === 'nid' || x.key === 'brn' || x.key === 'idBoth');
           if (idTargets.length) break;
-          await sleep(45);
+          await sleep(15);
         }
         for (const it of idTargets) {
           const val = pickValForKey(it.key, data);
@@ -1544,12 +1544,12 @@
       });
       if (!relevant || scanQueued) return;
       scanQueued = true;
-      setTimeout(() => { scanQueued = false; try { bindDocListeners(); refreshMembers(); } catch {} }, 240);
+      setTimeout(() => { scanQueued = false; try { bindDocListeners(); refreshMembers(); } catch {} }, 80);
     });
     try { formObserver.observe(D.body || D.documentElement, { childList: true, subtree: true }); } catch {}
 
     refreshMembers();
   } catch (err) {
-    alert('NID/BC Filler v6 error: ' + err);
+    alert('NID/BC Filler v6.5 error: ' + err);
   }
 })();
