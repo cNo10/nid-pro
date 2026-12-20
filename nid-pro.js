@@ -1,39 +1,36 @@
 (() => {
   try {
     const D = document;
-    const ROOT_ID = 'nidbc-v4-root';
-    const VER = '4.0';
+    const ROOT_ID = 'nidbc-v5-root';
+    const VER = '5.0';
 
     const existing = D.getElementById(ROOT_ID);
-    if (existing && window._nb4Ver === VER && window._nb4Toggle) {
-      window._nb4Toggle();
+    if (existing && window._nb5Ver === VER && window._nb5Toggle) {
+      window._nb5Toggle();
       return;
     }
-    if (typeof window._nb4Cleanup === 'function') {
-      try { window._nb4Cleanup(); } catch {}
-    }
-    if (typeof window._nb3Cleanup === 'function') {
-      try { window._nb3Cleanup(); } catch {}
-    }
-    ['nfp-pro-root', 'nf-pr', 'nfp', 'nmz', 'nid-bm-pop', 'nidbc-v3-root', ROOT_ID].forEach((id) => {
+    ['_nb5Cleanup', '_nb4Cleanup', '_nb3Cleanup'].forEach((fn) => {
+      if (typeof window[fn] === 'function') { try { window[fn](); } catch {} }
+    });
+    ['nfp-pro-root', 'nf-pr', 'nfp', 'nmz', 'nid-bm-pop', 'nidbc-v3-root', 'nidbc-v4-root', ROOT_ID].forEach((id) => {
       const old = D.getElementById(id);
       if (old) old.remove();
     });
-    window._nb4Ver = VER;
+    window._nb5Ver = VER;
 
-    const FIELDS = [
+    const TEXT_FIELDS = [
       ['nameBn',   'নাম (বাংলা)',       'বাংলা নাম'],
       ['nameEn',   'Name (English)',    'AUTO / ENGLISH NAME'],
       ['fatherBn', 'পিতার নাম (বাংলা)', 'পিতার বাংলা নাম'],
-      ['fatherEn', 'Father (English)',  'AUTO / FATHER ENGLISH'],
+      ['fatherEn', 'Father (English)',  'AUTO / FATHER EN'],
       ['motherBn', 'মাতার নাম (বাংলা)', 'মাতার বাংলা নাম'],
-      ['motherEn', 'Mother (English)',  'AUTO / MOTHER ENGLISH'],
+      ['motherEn', 'Mother (English)',  'AUTO / MOTHER EN'],
       ['dob',      'জন্ম তারিখ',        'DD/MM/YYYY'],
-      ['idNo',     'NID / জন্ম নিবন্ধন', '10 / 13→17 / 17 digit']
+      ['idNo',     'NID / জন্মনিবন্ধন', '10 / 13→17 / 17']
     ];
-    const KEYS = FIELDS.map((f) => f[0]);
+    const ALL_KEYS = TEXT_FIELDS.map((f) => f[0]).concat(['gender', 'religion', 'marital']);
 
-    // --- Normalization ---
+    // --- Normalization helpers ---
     const PRE = (s) => String(s || '')
       .replace(/\u00a0/g, ' ')
       .replace(/[\u200b-\u200d\ufeff\u00ad]/g, '')
@@ -55,6 +52,7 @@
       .replace(/[\s,;|\u0964]+$/, '')
       .trim();
     const CLEAN_VAL = (s) => TRIM_VAL(s).replace(/\s+/g, ' ');
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
     // --- 13-digit NID -> 17-digit (prepend 4-digit birth year) ---
     const expandNid13 = (digits, birthYear, type) => {
@@ -66,7 +64,7 @@
       return { value: clean, expanded: false, raw13: clean.length === 13 ? clean : '' };
     };
 
-    // --- Offline Bengali -> English Name Transliterator (Dictionary + Phonetic) ---
+    // --- Offline Bengali -> English Name Transliterator ---
     const BN_DICT = {
       'মোঃ':'MD.', 'মো:':'MD.', 'মো.':'MD.', 'মো':'MD.', 'মহাঃ':'MD.', 'মোহাম্মদ':'MOHAMMAD', 'মুহাম্মদ':'MUHAMMAD', 'মহাম্মদ':'MOHAMMAD',
       'মোছাঃ':'MST.', 'মোছা:':'MST.', 'মোছা.':'MST.', 'মোছা':'MST.', 'মোছাম্মৎ':'MOSAMMAT', 'মোসাম্মৎ':'MOSAMMAT', 'মোসাম্মত':'MOSAMMAT', 'মোছাম্মত':'MOSAMMAT',
@@ -149,20 +147,17 @@
       'প':'P','ফ':'F','ব':'B','ভ':'BH','ম':'M','য':'J','র':'R','ল':'L','শ':'SH','ষ':'SH',
       'স':'S','হ':'H','ড়':'R','ঢ়':'RH','য়':'Y','ৎ':'T','ং':'NG','ঃ':'','ঁ':'N'
     };
-
     const translitWord = (rawW) => {
       const w = PRE(rawW).trim();
       if (!w) return '';
       if (!HAS_BN(w)) return w.toUpperCase();
       const nw = NM(w);
       if (BN_DICT[nw]) return BN_DICT[nw];
-
       const pm = w.match(/^(.*?)([.,:\-\u0983;!?)]*)$/);
       const core = pm ? pm[1] : w;
       const tail = pm ? pm[2].replace(/\u0983/g, '.') : '';
       const nCore = NM(core);
       if (BN_DICT[nCore]) return BN_DICT[nCore] + tail;
-
       let out = '';
       const len = core.length;
       for (let i = 0; i < len; i++) {
@@ -196,11 +191,60 @@
       }
       return out.replace(/AAA+/g, 'A').replace(/([A-Z])\1\1+/g, '$1$1') + tail;
     };
-
     const bnToEnName = (bnStr) => {
       const s = CLEAN_VAL(bnStr);
       if (!s || !HAS_BN(s)) return '';
       return s.split(/\s+/).map(translitWord).filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+    };
+
+    // --- Synonyms for dropdown matching (Gender, Religion, Marital Status) ---
+    const SYN = {
+      gender: {
+        Female: ['নারি', 'মহিলা', 'female', 'woman', 'girl', 'মেয়ে', 'স্ত্রি', 'f'],
+        Male:   ['পুরুষ', 'male', 'man', 'boy', 'ছেলে', 'স্বামি', 'm'],
+        Other:  ['তৃতিয় লিঙ্গ', 'তৃতিয়', 'হিজড়া', 'অন্যান্য', 'third gender', 'third', 'transgender', 'other', 'others']
+      },
+      religion: {
+        Islam:     ['ইসলাম', 'মুসলিম', 'islam', 'muslim'],
+        Hindu:     ['হিন্দু', 'সনাতন', 'hindu', 'hinduism', 'sanatan'],
+        Christian: ['খ্রিস্টান', 'খ্রীস্টান', 'খ্রিষ্টান', 'christian', 'christianity'],
+        Buddhist:  ['বৌদ্ধ', 'buddhist', 'buddhism'],
+        Other:     ['অন্যান্য', 'other', 'others']
+      },
+      marital: {
+        Married:   ['বিবাহিত', 'বিবাহিতা', 'married'],
+        Unmarried: ['অবিবাহিত', 'অবিবাহিতা', 'unmarried', 'single'],
+        Widowed:   ['বিধবা', 'বিপত্নিক', 'widow', 'widowed'],
+        Divorced:  ['তালাকপ্রাপ্ত', 'তালাকপ্রাপ্তা', 'বিচ্ছিন্ন', 'divorced', 'separated']
+      }
+    };
+    const normSyn = (cat, v) => {
+      const s = NM(v).trim().toLowerCase();
+      if (!s || !SYN[cat]) return '';
+      // Check Unmarried BEFORE Married because 'অবিবাহিত' contains 'বিবাহিত' and 'unmarried' contains 'married'!
+      const order = cat === 'marital'
+        ? ['Unmarried', 'Divorced', 'Widowed', 'Married']
+        : cat === 'gender'
+          ? ['Female', 'Other', 'Male']
+          : Object.keys(SYN[cat]);
+      for (const canon of order) {
+        if (SYN[cat][canon].some((w) => {
+          const nw = NM(w).toLowerCase();
+          return nw.length === 1 ? s === nw : s.includes(nw);
+        })) return canon;
+      }
+      return '';
+    };
+
+    // Smart gender guess from Bengali/English person name (only when explicit Gender/Sex missing!)
+    const RE_FEM_NAME = NMR(/(?:^|\s)(?:মোছাঃ|মোছা\.?|মোছাম্মৎ|মোসাম্মৎ|মোসাম্মত|মোছাম্মত|মুসাম্মৎ|mst\.?|mosammat|miss|mrs\.?|ms\.?|বেগম|খাতুন|আক্তার|আখতার|আকতার|বিবি|জাহান|নাহার|পারভিন|সুলতানা|ফাতেমা|ফাতিমা|সালমা|আয়েশা|আয়শা|খাদিজা|নাসিমা|নাসরিন|সাবিনা|সাবরিনা|রহিমা|রাবেয়া|হালিমা|হামিদা|রাহেলা|সুমাইয়া|তাসলিমা|তানিয়া|ফারজানা|শাহানা|শাহনাজ|শাহিনা|শামিমা|শিরিন|শিরিনা|সাদিয়া|নাহিদা|আকলিমা|আফরোজা|ফরিদা|ফিরোজা|মরিয়ম|মাজেদা|রাশেদা|আনোয়ারা|মনোয়ারা|জোবাইদা|জোবেদা|রোকসানা|রোকেয়া|লাভলি|রুমা|রিমা|রিনা|রিপা|পপি|সুমি|শিলপি|নিলুফা|মৌসুমি|কুলসুম|begum|khatun|akter|akhter|akhtar|bibi|jahan|nahar|parvin|sultana|fatema|fatima|salma|ayesha|khadija|nasima|nasrin|sabina|rahima|rabeya|halima|sumaiya|taslima|tania|farzana|shahnaz|shamima|shirin|sadia|farida|mariam|rokeya|roksana|kulsum|anowara|monowara)(?=$|[\s.,])/i);
+    const RE_MALE_NAME = NMR(/(?:^|\s)(?:মোঃ|মো\.|মোহাম্মদ|মুহাম্মদ|মহাম্মদ|md\.?|mohammad|muhammad|mr\.?|আব্দুল|আবদুল|আব্দুর|আবদুর|আব্দুস|আবুল|আবু|রহমান|রহিম|করিম|উদ্দিন|উল্লাহ|হোসাইন|হোসেন|হুসাইন|হাসান|আলি|আহমেদ|ইসলাম|আলম|ইব্রাহিম|ইসমাইল|ইউনুস|ইউসুফ|জামাল|কামাল|জসিম|জাহিদ|জাহাঙ্গির|নজরুল|রফিক|শফিক|সেলিম|সিরাজ|সুলতান|সোহেল|সুমন|সুজন|তারেক|তানভির|ফারুক|ফিরোজ|হাবিব|হামিদ|হারুন|হানিফ|কবির|কাদের|খালেক|খলিল|মানিক|মামুন|মাসুদ|মাসুম|মতিন|মিলন|মিজান|মনির|মোস্তফা|মুরাদ|নাসির|নুরুল|ওমর|ওসমান|রাকিব|রাজু|রাশেদ|রতন|রুবেল|সাদেক|সাইফুল|সালাম|সাত্তার|শাহাদাত|শাহজাহান|শাহিন|শহিদুল|শাকিল|শামিম|শরিফ|সিদ্দিক|মিয়া|শেখ|rahman|rahim|karim|uddin|ullah|hossain|hussain|hasan|ali|ahmed|islam|alam|ibrahim|ismail|jamal|kamal|jasim|jahid|jahangir|nazrul|rafiq|shafiq|selim|siraj|sultan|sohel|sumon|sujon|tarek|tanvir|faruk|firoz|habib|harun|kabir|kader|khalek|khalil|manik|mamun|masud|milon|mizan|monir|mostafa|murad|nasir|nurul|omar|osman|rakib|raju|rashed|rubel|saiful|salam|sattar|shahidul|shakil|shamim|sharif|siddik|mia|sheikh)(?=$|[\s.,])/i);
+    const guessGender = (nameBn, nameEn) => {
+      const comb = ((nameBn || '') + ' ' + (nameEn || '')).trim();
+      if (!comb) return '';
+      if (RE_FEM_NAME.test(comb)) return 'Female';
+      if (RE_MALE_NAME.test(comb)) return 'Male';
+      return '';
     };
 
     // --- Month table & Date parser ---
@@ -211,7 +255,6 @@
       ['10', 'oct', 'অক্টো'], ['11', 'nov', 'নভে'], ['12', 'dec', 'ডিসে']
     ];
     const mkD = (d, m, y) => ({ iso: y + '-' + m + '-' + d, dmy: d + '/' + m + '/' + y, dash: d + '-' + m + '-' + y, d, m, y, yn: +y });
-
     const parseDOB = (s) => {
       s = NM(EN(s));
       if (!s) return null;
@@ -233,7 +276,7 @@
       return null;
     };
 
-    // --- Parser Rules (mixed BN+EN relative skip tails fix!) ---
+    // --- Parser Rules (specific/skip FIRST; also parses Gender, Religion, Marital Status!) ---
     const EN_TAG = '(?:\\(\\s*(?:en|eng|english|ইংরেজি(?:তে)?)\\s*\\)|in\\s+english|english|ইংরেজি(?:তে)?)';
     const BN_TAG = '(?:\\(\\s*(?:bn|bangla|bengali|বাংলা(?:য়)?)\\s*\\)|in\\s+(?:bangla|bengali)|bangla|bengali|বাংলা(?:য়)?)';
     const REL_SKIP_ANY = '(?:nationality|national\\s*id|citizenship|\\bnid\\b|\\bbrn\\b|\\bdob\\b|\\bid\\s*no\\b|date\\s*of\\s*birth|birth\\s*(?:reg\\w*|date)|passport|phone|mobile|occupation|religion|address|\\bage\\b|জাতিয়তা|নাগরিকত্ব|এন\\s*আই\\s*ডি|পরিচ(?:য়|িতি)|জন্ম\\s*(?:নিবন্ধন|তারিখ)|জন্মনিবন্ধন|জন্মতারিখ|পাসপোর্ট|মোবাইল|ফোন|পেশা|ধর্ম|ঠিকানা|বয়স)';
@@ -246,9 +289,13 @@
       ['skip', '(?:date\\s*of\\s*birth\\s*in\\s*word|in\\s*words?|কথায়)'],
       ['skip', '(?:registration\\s*date|date\\s*of\\s*registration|reg\\.?\\s*date|নিবন্ধনের\\s*তারিখ|নিবন্ধন\\s*তারিখ)'],
       ['skip', '(?:date\\s*of\\s*issue|date\\s*of\\s*issuance|issue\\s*date|issuance\\s*date|nid\\s*issue|print\\s*date|প্রদানের\\s*তারিখ|ইস্যু(?:র)?\\s*তারিখ|মুদ্রণের\\s*তারিখ|মেয়াদ)'],
-      ['skip', '(?:spouse|husband|wife)(?:\'s)?(?:\\s*name)?|(?:স্বামি\\s*[/\\\\]\\s*স্ত্রি|স্বামি|স্ত্রি)(?:র\\s*নাম)?'],
-      ['skip', '(?:office\\s*of\\s*the|registrar|union|upazila|district|division|ward|village|post\\s*office|pourashava|municipality|city\\s*corporation|bank|nominee|address|present\\s*address|permanent\\s*address|blood|gender|sex|religion|marital|occupation|education|voter|mobile|phone|serial|form\\s*no|certificate\\s*no|register\\s*book|book\\s*no|page\\s*no|sl\\.?\\s*no)'],
-      ['skip', '(?:কার্যালয়|রেজিস্ট্রার|ইউনিয়ন|উপজেলা|থানা|জেলা|বিভাগ|ওয়ার্ড|গ্রাম|মহল্লা|মৌজা|ডাকঘর|পোস্ট|পৌরসভা|সিটি|ব্যাংক|নমিনি|ঠিকানা|বর্তমান|স্থায়ি|রক্ত|লিঙ্গ|ধর্ম|বৈবাহিক|পেশা|শিক্ষা|ভোটার|মোবাইল|ফোন|ক্রমিক|ফর্ম|বই\\s*নং|পৃষ্ঠা|স্বাক্ষর|সীল)'],
+      ['spouse', '(?:spouse|husband|wife)(?:\'s)?(?:\\s*name)?|(?:স্বামি\\s*[/\\\\]\\s*স্ত্রি|স্বামি|স্ত্রি)(?:র\\s*নাম)?'],
+      ['skip', '(?:office\\s*of\\s*the|registrar|union|upazila|district|division|ward|village|post\\s*office|pourashava|municipality|city\\s*corporation|bank|nominee|address|present\\s*address|permanent\\s*address|blood|occupation|education|voter|mobile|phone|serial|form\\s*no|certificate\\s*no|register\\s*book|book\\s*no|page\\s*no|sl\\.?\\s*no)'],
+      ['skip', '(?:কার্যালয়|রেজিস্ট্রার|ইউনিয়ন|উপজেলা|থানা|জেলা|বিভাগ|ওয়ার্ড|গ্রাম|মহল্লা|মৌজা|ডাকঘর|পোস্ট|পৌরসভা|সিটি|ব্যাংক|নমিনি|ঠিকানা|বর্তমান|স্থায়ি|রক্ত|পেশা|শিক্ষা|ভোটার|মোবাইল|ফোন|ক্রমিক|ফর্ম|বই\\s*নং|পৃষ্ঠা|স্বাক্ষর|সীল)'],
+
+      ['gender',   '(?:gender|sex|লিঙ্গ)'],
+      ['religion', '(?:religion|ধর্ম)'],
+      ['marital',  '(?:marital\\s*status|বৈবাহিক\\s*অবস্থা)'],
 
       ['fatherEn', "(?:father(?:'s)?\\s*(?:name)?\\s*" + EN_TAG + "|" + EN_TAG + "\\s*father(?:'s)?\\s*name|পিতা(?:র\\s*নাম)?\\s*" + EN_TAG + ")"],
       ['fatherBn', "(?:father(?:'s)?\\s*(?:name)?\\s*" + BN_TAG + "|পিতা(?:র\\s*নাম)?\\s*" + BN_TAG + ")"],
@@ -282,13 +329,13 @@
       "পিতার\\s*(?:জাতিয়তা|এন\\s*আই\\s*ডি|nid|brn|জন্ম\\s*নিবন্ধন)|মাতার\\s*(?:জাতিয়তা|এন\\s*আই\\s*ডি|nid|brn|জন্ম\\s*নিবন্ধন)|" +
       "জন্ম[\\s\\-]*তারিখ|জন্মস্থান|জন্ম\\s*নিবন্ধন(?:\\s*নং|\\s*নম্বর)?|নিবন্ধনের\\s*তারিখ|প্রদানের\\s*তারিখ|ইস্যু(?:র)?\\s*তারিখ|" +
       "জাতিয়\\s*পরিচ(?:য়|িতি)(?:পত্র)?(?:\\s*নং|\\s*নম্বর)?|এন\\s*আই\\s*ডি(?:\\s*নং|\\s*নম্বর)?|আইডি(?:\\s*নং|\\s*নম্বর)|পিন(?:\\s*নং|\\s*নম্বর)?|" +
-      "রক্তের\\s*গ্রুপ|লিঙ্গ|ধর্ম|পেশা|মোবাইল(?:\\s*নং|\\s*নম্বর)?|ঠিকানা|বর্তমান\\s*ঠিকানা|স্থায়ি\\s*ঠিকানা|" +
+      "রক্তের\\s*গ্রুপ|লিঙ্গ|ধর্ম|বৈবাহিক\\s*অবস্থা|পেশা|মোবাইল(?:\\s*নং|\\s*নম্বর)?|ঠিকানা|বর্তমান\\s*ঠিকানা|স্থায়ি\\s*ঠিকানা|" +
       "Father(?:'s)?\\s*Name(?:\\s*\\([^)]*\\))?|Mother(?:'s)?\\s*Name(?:\\s*\\([^)]*\\))?|Spouse(?:'s)?\\s*Name|" +
       "Father(?:'s)?\\s*(?:Nationality|NID|BRN)|Mother(?:'s)?\\s*(?:Nationality|NID|BRN)|" +
       "Full\\s*Name(?:\\s*\\([^)]*\\))?|Name(?:\\s*\\([^)]*\\))?|Date\\s*of\\s*Birth(?:\\s*in\\s*Word)?|DOB|Birth\\s*Date|" +
       "Place\\s*of\\s*Birth|Registration\\s*Date|Date\\s*of\\s*Issu(?:e|ance)|Issue\\s*Date|" +
       "Birth\\s*Reg(?:istration)?\\s*(?:No\\.?|Number)|ID\\s*NO\\.?|NID(?:\\s*No\\.?)?|PIN(?:\\s*No\\.?)?|" +
-      "Blood\\s*Group|Gender|Sex|Religion|Occupation|Mobile(?:\\s*No\\.?)?|Address"
+      "Blood\\s*Group|Gender|Sex|Religion|Marital\\s*Status|Occupation|Mobile(?:\\s*No\\.?)?|Address"
     );
     const INLINE_COLON_RE = new RegExp('([ \\t,;\\u0964|])((' + SPLIT_COLON_LBL + ')\\s*[:\\u0983=])', 'gi');
     const MOD_PREV_RE = NMR(/(?:^|[\s,;\u0964|])(?:present|permanent|current|full|applicant|registered|person(?:'s)?|card|holder|beneficiary|english|bangla|bengali|father(?:'s)?|mother(?:'s)?|spouse(?:'s)?|husband(?:'s)?|wife(?:'s)?|national|smart|voter|birth|registration|date|issue|issuance|blood|marital|place|contact|of|in|পিতার|মাতার|স্বামির|স্ত্রির|বর্তমান|স্থায়ি|সম্পূর্ণ|পূর্ণ|নিবন্ধিত|ব্যক্তির|আবেদনকারির|বাংলা|ইংরেজি|জন্ম|ভোটার|এন|আই|ডি|রক্তের|বৈবাহিক)$/i);
@@ -296,7 +343,7 @@
       '([\\u0980-\\u09ff\\d][ \\t,;]+)((?:Father(?:\'s)?\\s*Name|Mother(?:\'s)?\\s*Name|Father(?:\'s)?\\s*Nationality|Mother(?:\'s)?\\s*Nationality|Date\\s*of\\s*Birth|Registration\\s*Date|Date\\s*of\\s*Issu(?:e|ance)|Place\\s*of\\s*Birth|Birth\\s*Registration\\s*(?:No\\.?|Number)|Name|Sex|Gender)(?=[ \\t:]|$))',
       'gi'
     );
-    const INLINE_BN_TAB_RE = NMR(/([ \t]{2,}|\t)((?:পিতার\s*নাম|মাতার\s*নাম|জন্ম[\s\-]*তারিখ|ইস্যু(?:র)?\s*তারিখ|নিবন্ধনের\s*তারিখ|লিঙ্গ|নাম|জন্ম\s*নিবন্ধন|জাতিয়\s*পরিচ))/g);
+    const INLINE_BN_TAB_RE = NMR(/([ \t]{2,}|\t)((?:পিতার\s*নাম|মাতার\s*নাম|জন্ম[\s\-]*তারিখ|ইস্যু(?:র)?\s*তারিখ|নিবন্ধনের\s*তারিখ|লিঙ্গ|ধর্ম|নাম|জন্ম\s*নিবন্ধন|জাতিয়\s*পরিচ))/g);
 
     const splitLine = (ln) => {
       ln = PRE(ln);
@@ -367,7 +414,11 @@
           dob: ['dob', 'dateofbirth', 'birthdate'],
           nid: ['nid', 'nidno', 'nidnumber', 'nationalid', 'smartcard', 'id'],
           brn: ['brn', 'birthreg', 'birthregno', 'birthregistrationnumber', 'birthcertno'],
-          pin: ['pin', 'pinno', 'pinnumber']
+          pin: ['pin', 'pinno', 'pinnumber'],
+          gender: ['gender', 'sex', 'লিঙ্গ'],
+          religion: ['religion', 'ধর্ম'],
+          marital: ['marital', 'maritalstatus', 'বৈবাহিকঅবস্থা'],
+          spouse: ['spouse', 'spousename', 'husband', 'wife']
         };
         Object.keys(map).forEach((dk) => {
           for (const a of map[dk]) if (flat[a] && !dt[dk]) { dt[dk] = flat[a]; break; }
@@ -379,7 +430,8 @@
     const parseNIDorBC = (raw) => {
       const out = {
         nameBn: '', nameEn: '', fatherBn: '', fatherEn: '', motherBn: '', motherEn: '',
-        dob: '', idNo: '', idType: 'NID', dobObj: null, nidExpanded: false, rawId13: '', autoEn: []
+        dob: '', idNo: '', idType: 'NID', gender: '', religion: 'Islam', marital: '',
+        dobObj: null, nidExpanded: false, rawId13: '', autoEn: [], genderGuessed: false
       };
       const text = PRE(raw);
       if (!text.trim()) return out;
@@ -389,7 +441,7 @@
       const isNID = /(?:national\s*id|nid\b|smart\s*card|জাতিয়\s*পরিচ|এন\s*আই\s*ডি|পরিচিতি\s*নম্ব|ভোটার\s*নং|\bpin\b)/.test(lowerNm);
       out.idType = (isBC && !isNID) ? 'BRN' : 'NID';
 
-      let nidVal = '', brnVal = '', pinVal = '';
+      let nidVal = '', brnVal = '', pinVal = '', hasSpouse = false, explicitReligion = '';
       const jsonData = tryJSON(text);
       if (jsonData) {
         if (jsonData.nameBn) {
@@ -410,6 +462,10 @@
         if (jsonData.nid) nidVal = EN(jsonData.nid).replace(/\D/g, '');
         if (jsonData.brn) brnVal = EN(jsonData.brn).replace(/\D/g, '');
         if (jsonData.pin) pinVal = EN(jsonData.pin).replace(/\D/g, '');
+        if (jsonData.gender) out.gender = normSyn('gender', jsonData.gender);
+        if (jsonData.religion) explicitReligion = normSyn('religion', jsonData.religion);
+        if (jsonData.marital) out.marital = normSyn('marital', jsonData.marital);
+        if (jsonData.spouse) hasSpouse = true;
       } else {
         const rawLines = [];
         text.split(/\r?\n/).forEach((ln) => { if (ln.trim()) splitLine(ln.trim()).forEach((p) => rawLines.push(p)); });
@@ -427,10 +483,9 @@
           if (j < normLines.length && !isStop(normLines[j])) return { v: TRIM_VAL(rawLines[j]), nextIdx: j + 1 };
           return { v: '', nextIdx: i + 1 };
         };
-
         const assignName = (base, mode, v, nextIdx) => {
           if (!v) return;
-          if (/^(?:bangladeshi|বাংলাদেশি|male|female|পুরুষ|মহিলা|islam|hindu)$/i.test(NM(v))) return;
+          if (/^(?:bangladeshi|বাংলাদেশি|male|female|পুরুষ|মহিলা|নারি|islam|hindu)$/i.test(NM(v))) return;
           if (mode === 'En') {
             if (!out[base + 'En']) out[base + 'En'] = splitBilingualVal(v).en || CLEAN_VAL(v);
           } else if (mode === 'Bn') {
@@ -453,7 +508,18 @@
           for (const [k, tRx, sRx] of RULES) {
             if (!tRx.test(l)) continue;
             if (k === 'skip') break;
-            if (k === 'nameEn' || k === 'nameBn' || k === 'name') {
+            if (k === 'spouse') {
+              const r = getVal(i, sRx);
+              if (r.v && r.v.length > 1 && !/^(?:n\/?a|none|নাই|নেই|-)$/i.test(NM(r.v))) hasSpouse = true;
+              break;
+            }
+            if (k === 'gender') {
+              if (!out.gender) { const r = getVal(i, sRx); out.gender = normSyn('gender', r.v); }
+            } else if (k === 'religion') {
+              if (!explicitReligion) { const r = getVal(i, sRx); explicitReligion = normSyn('religion', r.v); }
+            } else if (k === 'marital') {
+              if (!out.marital) { const r = getVal(i, sRx); out.marital = normSyn('marital', r.v); }
+            } else if (k === 'nameEn' || k === 'nameBn' || k === 'name') {
               const r = getVal(i, sRx);
               assignName('name', k === 'nameEn' ? 'En' : k === 'nameBn' ? 'Bn' : '', r.v, r.nextIdx);
             } else if (k === 'fatherEn' || k === 'fatherBn' || k === 'father') {
@@ -486,8 +552,7 @@
             flat.match(/(?:^|\D)(\d{4}[\s\-]\d{4}[\s\-]\d{4}[\s\-]\d{5})(?!\d)/);
           if (m) {
             const num = m[1].replace(/[\s\-]/g, '');
-            if (isBC && !isNID && num.length === 17) brnVal = num;
-            else nidVal = num;
+            if (isBC && !isNID && num.length === 17) brnVal = num; else nidVal = num;
           }
         }
         if (!out.dobObj) {
@@ -517,10 +582,27 @@
         }
       });
 
+      // Default Religion to Islam if not explicitly specified in the pasted text
+      out.religion = explicitReligion || 'Islam';
+
+      // Marital status hint if Spouse line had a name
+      if (!out.marital && hasSpouse) out.marital = 'Married';
+
+      // Gender fallback: safe strict text scan -> name honorific inference
+      if (!out.gender) {
+        if (/\bfemale\b|মহিলা|নারি/i.test(NM(text))) out.gender = 'Female';
+        else if (/\bmale\b|পুরুষ/i.test(NM(text))) out.gender = 'Male';
+        else if (/third\s*gender|তৃতিয়\s*লিঙ্গ|হিজড়া/i.test(NM(text))) out.gender = 'Other';
+        else {
+          const g = guessGender(out.nameBn, out.nameEn);
+          if (g) { out.gender = g; out.genderGuessed = true; }
+        }
+      }
+
       return out;
     };
 
-    // --- DOM control discovery & Bug-Free Label Classification ---
+    // --- DOM Discovery & Classification (tailored to fc.bhata.gov.bd Screenshots!) ---
     const CTRL_SEL = 'input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=reset]):not([type=file]):not([type=image]):not([type=checkbox]):not([type=radio]),textarea,select';
     const isVisible = (el) => {
       if (!el) return false;
@@ -587,20 +669,29 @@
       return '';
     };
 
-    const RE_BAD_NAME = NMR(/user\s*name|username|file\s*name|bank|account|branch|nominee|school|college|institute|registrar|office|union|upazila|district|division|ward|village|mouza|post|ইউনিয়ন|উপজেলা|জেলা|বিভাগ|ব্যাংক|হিসাব|শাখা|নমিনি|বিদ্যালয়|প্রতিষ্ঠান|কার্যালয়|রেজিস্ট্রার|ওয়ার্ড|গ্রাম|মৌজা|ডাকঘর|পোস্ট/);
+    const RE_BAD_NAME = NMR(/user\s*name|username|file\s*name|bank|account|branch|nominee|school|college|institute|registrar|office|union|upazila|district|division|ward|village|mouza|post|relation|খানা\s*প্রধান|সম্পর্ক|ইউনিয়ন|উপজেলা|জেলা|বিভাগ|ব্যাংক|হিসাব|শাখা|নমিনি|বিদ্যালয়|প্রতিষ্ঠান|কার্যালয়|রেজিস্ট্রার|ওয়ার্ড|গ্রাম|মৌজা|ডাকঘর|পোস্ট/);
     const RE_REL_BAD = NMR(/(?:^|[^a-z])(?:nid|brn|dob)(?:$|[^a-z])|national\s*id|এন\s*আই\s*ডি|জাতিয়\s*পরিচ|পরিচিতি|পরিচয়|birth\s*reg|জন্ম|date\s*of\s*birth|phone|mobile|মোবাইল|ফোন|age|বয়স|nationality|জাতিয়তা/);
     const RE_IS_NID = NMR(/(?:^|[^a-z])nid(?:$|[^a-z])|national\s*id|smart\s*card|voter\s*id|identity|এন\s*আই\s*ডি|জাতিয়\s*পরিচ|পরিচয়পত্র|পরিচিতি/);
     const RE_IS_BRN = NMR(/(?:^|[^a-z])brn(?:$|[^a-z])|birth\s*reg|birth\s*cert|জন্ম\s*নিবন্ধন|নিবন্ধন\s*নং|নিবন্ধন\s*নম্বর/);
     const RE_IS_FATHER = NMR(/father|পিতা|বাবা/);
     const RE_IS_MOTHER = NMR(/mother|মাতা/);
     const RE_IS_SPOUSE = NMR(/spouse|husband|wife|স্বামি|স্ত্রি/);
+    const RE_IS_GENDER = NMR(/(?:^|[^a-z])(?:gender|sex)(?:$|[^a-z])|লিঙ্গ/);
+    const RE_IS_RELIGION = NMR(/(?:^|[^a-z])religion(?:$|[^a-z])|ধর্ম/);
+    const RE_IS_MARITAL = NMR(/marital|বৈবাহিক/);
+    const RE_IS_RELATION = NMR(/relation|সম্পর্ক|খানা\s*প্রধান/);
     const RE_IS_DOB = NMR(/(?:^|[^a-z])dob(?:$|[^a-z])|date\s*of\s*birth|dateofbirth|birth\s*date|birthdate|জন্ম[\s\-]*তারিখ|জন্মতারিখ/);
     const RE_IS_BPLACE = NMR(/birth\s*place|place\s*of\s*birth|জন্ম\s*স্থান|জন্মস্থান|registration\s*date|issue\s*date|নিবন্ধনের\s*তারিখ|প্রদানের\s*তারিখ|মৃত্যু/);
     const RE_IS_NAME = NMR(/name|নাম/);
 
     const classifyText = (rawStr, lowerStr) => {
       if (!lowerStr) return null;
+      if (RE_IS_RELATION.test(lowerStr)) return null; // Never overwrite "খানাপ্রধানের সাথে সম্পর্ক"
       const lang = detectLang(rawStr, lowerStr);
+
+      if (RE_IS_GENDER.test(lowerStr)) return 'gender';
+      if (RE_IS_RELIGION.test(lowerStr)) return 'religion';
+      if (RE_IS_MARITAL.test(lowerStr)) return 'marital';
 
       if (RE_IS_FATHER.test(lowerStr)) {
         if (RE_REL_BAD.test(lowerStr)) return null;
@@ -652,6 +743,45 @@
       return classifyText(ch.ph, ch.ph);
     };
 
+    // --- Radio Button Auto-Selector for "পরিচয় পত্রের ধরন" / "যাচাইকরণের ধরন" ---
+    const getRadioOwnText = (r, doc) => {
+      const parts = [];
+      if (r.id) try { const lb = doc.querySelector('label[for="' + CSS.escape(r.id) + '"]'); if (lb) parts.push(getText(lb)); } catch {}
+      const wl = r.closest('label');
+      if (wl) parts.push(getText(wl));
+      if (!parts.length && r.nextElementSibling) parts.push(getText(r.nextElementSibling));
+      if (!parts.length && r.parentElement) {
+        const txt = getText(r.parentElement);
+        if (txt.length < 80) parts.push(txt);
+      }
+      parts.push(r.value || '');
+      return NM(parts.join(' ')).toLowerCase();
+    };
+
+    const selectIdTypeRadio = (scopeEl, doc, idType) => {
+      const container = (scopeEl && scopeEl.querySelectorAll) ? scopeEl : doc;
+      let radios = [];
+      try { radios = [...container.querySelectorAll('input[type=radio]')].filter((r) => !root.contains(r) && !r.disabled); } catch {}
+      if (!radios.length && container !== doc) {
+        try { radios = [...doc.querySelectorAll('input[type=radio]')].filter((r) => !root.contains(r) && !r.disabled); } catch {}
+      }
+      const target = radios.find((r) => {
+        const tx = getRadioOwnText(r, doc);
+        return idType === 'BRN'
+          ? (RE_IS_BRN.test(tx) && !RE_IS_NID.test(tx)) || /(?:^|\b)(?:brn|birth|bdris)(?:\b|$)/.test(tx)
+          : (RE_IS_NID.test(tx) && !RE_IS_BRN.test(tx)) || /(?:^|\b)nid(?:\b|$)/.test(tx);
+      });
+      if (!target) return false;
+      if (target.checked) return true;
+      try { target.click(); } catch {}
+      target.checked = true;
+      try { target.dispatchEvent(new Event('input', { bubbles: true })); } catch {}
+      try { target.dispatchEvent(new Event('change', { bubbles: true })); } catch {}
+      const wrapLbl = target.closest('label') || target.parentElement;
+      if (wrapLbl) { const ob = wrapLbl.style.backgroundColor; wrapLbl.style.backgroundColor = '#dcfce7'; setTimeout(() => { wrapLbl.style.backgroundColor = ob; }, 900); }
+      return true;
+    };
+
     // --- Smart Member Section Detection ---
     const RE_MAIN_HDR = NMR(/(?:main\s*member|primary\s*member|family\s*head|head\s*of\s*(?:family|household)|household\s*head|applicant|beneficiary|মূল\s*সদস্য|প্রধান\s*সদস্য|পরিবার\s*প্রধান|খানা\s*প্রধান|আবেদনকারি|উপকারভোগি)/i);
     const RE_NUM_MEM = NMR(/(?:member|সদস্য)(?:ের\s*তথ্য)?\s*[-–:#.(]?\s*([0-9\u09e6-\u09ef]+)|([0-9\u09e6-\u09ef]+)\s*(?:st|nd|rd|th|ম|য়|র্থ|তম)?\s*(?:member|সদস্য)/i);
@@ -668,7 +798,6 @@
       if (RE_MAIN_HDR.test(n) && !RE_SPOUSE_HDR.test(n)) return { label: 'Main', sort: 0 };
       return null;
     };
-
     const getHeaderText = (box) => {
       const sels = [
         ':scope>h1,:scope>h2,:scope>h3,:scope>h4,:scope>h5,:scope>h6,:scope>legend',
@@ -697,7 +826,7 @@
       return '';
     };
 
-    const collectVisible = () => {
+    const collectVisible = (scopeDoc = D) => {
       const list = [], seen = new Set();
       const walk = (node, doc) => {
         if (!node || !node.querySelectorAll) return;
@@ -718,7 +847,7 @@
           }
         }
       };
-      walk(D, D);
+      walk(scopeDoc, scopeDoc);
       return list;
     };
 
@@ -733,12 +862,18 @@
       return els[0].ownerDocument.body;
     };
 
+    const isSelectFilled = (el) => {
+      const opt = el.options[el.selectedIndex];
+      if (!opt) return false;
+      const val = String(opt.value || '').trim();
+      const txt = NM(opt.text || '').trim().toLowerCase();
+      if (!val || /^--/.test(txt) || /(?:select|choose|নির্বাচন|বাছাই)/.test(txt)) return false;
+      return true;
+    };
+
     const countEmpty = (items) => items.filter((x) => {
       if (!x.key || x.el.disabled || x.el.readOnly) return false;
-      if (x.el.tagName === 'SELECT') {
-        const opt = x.el.options[x.el.selectedIndex];
-        return !opt || !String(opt.value || '').trim() || /select|choose|নির্বাচন|বাছাই/i.test(opt.text);
-      }
+      if (x.el.tagName === 'SELECT') return !isSelectFilled(x.el);
       return !String(x.el.value || '').trim();
     }).length;
 
@@ -762,7 +897,9 @@
         return [...byIdx.entries()].sort((a, b) => a[0] - b[0]).map(([, grp], pos) => ({
           label: pos === 0 ? 'Main' : 'M' + (pos + 1),
           box: findLCA(grp.map((x) => x.el)),
+          doc: grp[0].doc,
           items: grp,
+          isSingle: false,
           emptyCount: countEmpty(grp)
         }));
       }
@@ -774,10 +911,7 @@
           const cCount = cur.querySelectorAll(CTRL_SEL).length;
           if (cCount >= 2 && cCount <= 45) {
             const ml = parseMemberLabel(getHeaderText(cur));
-            if (ml) {
-              best = { box: cur, label: ml.label, sort: ml.sort };
-              if (cCount >= 4) break;
-            }
+            if (ml) { best = { box: cur, label: ml.label, sort: ml.sort }; if (cCount >= 4) break; }
           }
           if (cur.parentElement && best) {
             const sibs = [...cur.parentElement.children].filter((ch) => parseMemberLabel(getHeaderText(ch))).length;
@@ -790,7 +924,7 @@
       pool.forEach((it) => {
         const mb = findMemberBox(it.el);
         if (mb) {
-          if (!byBox.has(mb.box)) byBox.set(mb.box, { label: mb.label, sort: mb.sort, box: mb.box, items: [] });
+          if (!byBox.has(mb.box)) byBox.set(mb.box, { label: mb.label, sort: mb.sort, box: mb.box, doc: it.doc, items: [] });
           byBox.get(mb.box).items.push(it);
         }
       });
@@ -801,9 +935,10 @@
           if (used.has(g.label)) g.label = idx === 0 ? 'Main' : 'M' + (idx + 1);
           used.add(g.label);
         });
-        return groups.map((g) => ({ label: g.label, box: g.box, items: g.items, emptyCount: countEmpty(g.items) }));
+        return groups.map((g) => ({ label: g.label, box: g.box, doc: g.doc, items: g.items, isSingle: false, emptyCount: countEmpty(g.items) }));
       }
 
+      // Strategy 3: Repeating-field clusters (only split when a field key repeats inside same doc!)
       const clusters = [];
       let cur = { items: [], seenKeys: new Set() };
       pool.forEach((it) => {
@@ -814,10 +949,13 @@
       });
       if (cur.items.length) clusters.push(cur);
 
+      const single = clusters.length === 1;
       return clusters.map((cl, idx) => ({
-        label: clusters.length === 1 ? (byBox.size === 1 ? [...byBox.values()][0].label : 'Main') : (idx === 0 ? 'Main' : 'M' + (idx + 1)),
+        label: single ? '⚡ Fill Form' : (idx === 0 ? 'Main' : 'M' + (idx + 1)),
         box: findLCA(cl.items.map((x) => x.el)),
+        doc: cl.items[0].doc,
         items: cl.items,
+        isSingle: single,
         emptyCount: countEmpty(cl.items)
       }));
     };
@@ -838,7 +976,7 @@
       } catch {}
       const prev = box.style.outline;
       box.style.outline = '2px dashed #16a34a';
-      setTimeout(() => { box.style.outline = prev; }, 1400);
+      setTimeout(() => { box.style.outline = prev; }, 1300);
     };
     const fireEvents = (el) => {
       try { el.dispatchEvent(new Event('focus')); } catch {}
@@ -862,33 +1000,64 @@
       fireEvents(el);
       flashEl(el);
     };
-    const setSelectDOB = (el, part, val) => {
-      const opts = [...el.options];
+
+    const setSelectOpt = (el, key, val) => {
+      const opts = [...el.options].filter((o) => {
+        const ov = String(o.value || '').trim();
+        const ot = NM(o.text || '').trim().toLowerCase();
+        return ov !== '' && !/^--/.test(ot) && !/(?:select|choose|নির্বাচন|বাছাই)/.test(ot);
+      });
+      if (!opts.length) return false;
       let hit = null;
-      if (part === 'dobM') {
+
+      if (key === 'dobM') {
         const mm = val.padStart(2, '0'), mr = MONTHS.find((x) => x[0] === mm);
         hit = opts.find((o) => {
           const ov = NM(EN(o.value)).trim().toLowerCase(), ot = NM(EN(o.text)).trim().toLowerCase();
           return ov === mm || ov === String(+mm) || ot === mm || ot === String(+mm) ||
             (mr && (new RegExp(mr[1], 'i').test(ot) || new RegExp(mr[2]).test(ot) || new RegExp(mr[1], 'i').test(ov)));
         });
-      } else {
+      } else if (key === 'dobD' || key === 'dobY') {
         const num = String(+val);
         hit = opts.find((o) => {
           const ov = EN(o.value).trim(), ot = EN(o.text).trim();
           return ov === val || ov === num || ot === val || ot === num;
         });
+      } else if (SYN[key]) {
+        const canon = normSyn(key, val) || val;
+        const kws = (SYN[key][canon] || [String(val).toLowerCase()]).map((w) => NM(w).toLowerCase());
+        // Exact match first, then substring match (safe for Unmarried vs Married!)
+        hit = opts.find((o) => {
+          const ot = NM(o.text).trim().toLowerCase(), ov = NM(o.value).trim().toLowerCase();
+          return kws.some((w) => ot === w || ov === w);
+        }) || opts.find((o) => {
+          const ot = NM(o.text).trim().toLowerCase(), ov = NM(o.value).trim().toLowerCase();
+          return kws.some((w) => w.length > 1 && (ot.includes(w) || ov.includes(w)) &&
+            !(key === 'marital' && canon === 'Married' && /(?:অবিবাহিত|unmarried)/.test(ot)));
+        });
+      } else {
+        const tg = NM(val).trim().toLowerCase();
+        hit = opts.find((o) => NM(o.text).trim().toLowerCase() === tg || NM(o.value).trim().toLowerCase() === tg) ||
+          opts.find((o) => NM(o.text).trim().toLowerCase().includes(tg));
       }
+
       if (hit) {
-        const prev = el.value; el.value = hit.value; hit.selected = true;
+        const prev = el.value;
+        el.value = hit.value;
+        hit.selected = true;
         if (el._valueTracker) try { el._valueTracker.setValue(prev); } catch {}
-        fireEvents(el); flashEl(el);
+        fireEvents(el);
+        flashEl(el);
         return true;
       }
       return false;
     };
+
     const fmtDateForEl = (el, dobObj, fb) => {
       if (!dobObj) return fb;
+      if (el._flatpickr && typeof el._flatpickr.setDate === 'function') {
+        try { el._flatpickr.setDate(dobObj.iso, true); flashEl(el); return '__FP__'; } catch {}
+      }
       if (el.type === 'date') return dobObj.iso;
       const ph = (el.placeholder || '').toLowerCase();
       if (/yyyy[-\/]mm[-\/]dd/.test(ph)) return dobObj.iso.replace(/-/g, ph.includes('/') ? '/' : '-');
@@ -897,7 +1066,7 @@
       return dobObj.dmy;
     };
 
-    // --- UI ---
+    // --- UI Construction (compact, crisp, single-screen on tablet!) ---
     const root = D.createElement('div');
     root.id = ROOT_ID;
     root.style.cssText = 'position:fixed;top:0;left:0;width:0;height:0;z-index:2147483647;';
@@ -906,82 +1075,92 @@
     const style = D.createElement('style');
     style.textContent =
       `#${ROOT_ID} *{box-sizing:border-box!important;font-family:system-ui,-apple-system,"Segoe UI",Arial,sans-serif!important;-webkit-tap-highlight-color:transparent;letter-spacing:normal;text-transform:none}` +
-      `#nb4-pill{position:fixed;bottom:18px;right:14px;background:#0f172a;color:#fff;border:2px solid #22c55e;border-radius:99px;padding:10px 16px;font-size:13px;font-weight:700;box-shadow:0 8px 24px rgba(15,23,42,.35);touch-action:none;display:none;user-select:none;cursor:pointer;line-height:1.2}` +
-      `#nb4-card{position:fixed;top:8px;right:8px;width:334px;max-width:95vw;background:#fff;color:#0f172a;border:1.5px solid #cbd5e1;border-radius:14px;box-shadow:0 16px 42px rgba(15,23,42,.34);overflow:hidden;display:flex;flex-direction:column;margin:0;padding:0}` +
-      `#nb4-hdr{background:linear-gradient(135deg,#0f172a,#1e293b);color:#fff;padding:8px 10px;display:flex;align-items:center;justify-content:space-between;touch-action:none;user-select:none;cursor:move;margin:0}` +
-      `.nb4-ttl{font-size:13px;font-weight:800;display:flex;align-items:center;gap:6px;color:#fff;margin:0}` +
-      `.nb4-badge{font-size:9.5px;background:#22c55e;color:#052e16;padding:1px 6px;border-radius:99px;font-weight:800}` +
-      `.nb4-hbtns{display:flex;gap:5px}` +
-      `.nb4-ib{background:rgba(255,255,255,.16);color:#fff;border:0;border-radius:7px;width:27px;height:27px;font-size:16px;line-height:1;cursor:pointer;display:grid;place-items:center;padding:0;margin:0}` +
-      `#nb4-body{padding:8px 9px 9px;max-height:80vh;overflow-y:auto;-webkit-overflow-scrolling:touch;display:flex;flex-direction:column;gap:6px;background:#fff}` +
-      `#nb4-raw{width:100%;height:48px;border:1.5px solid #cbd5e1;border-radius:8px;padding:5px 7px;font-size:11.5px;color:#0f172a;background:#f8fafc;resize:vertical;outline:0;margin:0;line-height:1.25}` +
-      `#nb4-raw:focus{border-color:#16a34a;background:#fff}` +
-      `.nb4-bar{display:flex;gap:5px;align-items:center}` +
-      `.nb4-btn{min-height:34px;border:0;border-radius:8px;font-size:12px;font-weight:800;cursor:pointer;padding:0 10px;display:inline-flex;align-items:center;justify-content:center;gap:4px;margin:0;line-height:1}` +
-      `.nb4-p{flex:1;background:#2563eb;color:#fff}` +
-      `.nb4-c{background:#e2e8f0;color:#0f172a;padding:0 11px}` +
-      `.nb4-seg{display:flex;background:#f1f5f9;border-radius:8px;padding:2px;border:1px solid #cbd5e1}` +
-      `.nb4-seg button{border:0;background:transparent;padding:5px 8px;font-size:11px;font-weight:800;color:#475569;border-radius:6px;cursor:pointer;margin:0;line-height:1}` +
-      `.nb4-seg button.on{background:#0f172a;color:#fff}` +
-      `.nb4-fields{display:flex;flex-direction:column;gap:3px}` +
-      `.nb4-row{display:flex;align-items:center;gap:4px;margin:0}` +
-      `.nb4-row label{width:98px;font-size:10px;font-weight:700;color:#334155;flex-shrink:0;line-height:1.15;margin:0;display:flex;align-items:center;gap:3px;flex-wrap:wrap}` +
-      `.nb4-tag{font-size:8px;background:#dbeafe;color:#1d4ed8;padding:1px 4px;border-radius:4px;font-weight:800;display:none}` +
-      `.nb4-tag.exp{background:#fef3c7;color:#92400e}` +
-      `.nb4-tag.show{display:inline-block}` +
-      `.nb4-row input{flex:1;min-width:0;padding:4px 6px;border:1px solid #cbd5e1;border-radius:6px;font-size:11.5px;color:#0f172a;background:#fff;outline:0;margin:0;height:26px;line-height:1.2}` +
-      `.nb4-row input:focus{border-color:#16a34a}` +
-      `.nb4-pk{width:26px;height:26px;border:1px solid #cbd5e1;background:#f8fafc;border-radius:6px;font-size:11px;cursor:pointer;flex-shrink:0;padding:0;display:grid;place-items:center;margin:0}` +
-      `.nb4-pk.on{background:#f59e0b;border-color:#d97706;color:#fff}` +
-      `.nb4-msec{background:#f0fdf4;border:1px solid #bbf7d0;border-radius:9px;padding:6px 7px;display:flex;flex-direction:column;gap:4px}` +
-      `.nb4-mhdr{display:flex;justify-content:space-between;align-items:center;font-size:10.5px;font-weight:800;color:#166534}` +
-      `.nb4-rf{border:0;background:#dcfce7;color:#166534;border-radius:6px;padding:2px 7px;font-size:10.5px;font-weight:800;cursor:pointer;margin:0}` +
-      `.nb4-chips{display:flex;flex-wrap:wrap;gap:5px}` +
-      `.nb4-chip{min-height:34px;flex:1;min-width:58px;border:0;border-radius:8px;background:#16a34a;color:#fff;font-size:12px;font-weight:800;padding:4px 8px;cursor:pointer;box-shadow:0 2px 6px rgba(22,163,74,.25);margin:0}` +
-      `.nb4-chip:active{transform:scale(.96);background:#15803d}` +
-      `.nb4-chip.empty{background:#64748b;box-shadow:none}` +
-      `.nb4-chip small{font-weight:600;opacity:.9;font-size:10px;margin-left:3px}` +
-      `.nb4-foot{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:10.5px;color:#475569}` +
-      `.nb4-foot label{display:flex;align-items:center;gap:4px;cursor:pointer;font-weight:600;margin:0}` +
-      `#nb4-st{padding:5px 8px;border-radius:7px;font-size:10.5px;font-weight:700;background:#eff6ff;color:#1e40af;border:1px solid #bfdbfe;line-height:1.3}` +
-      `#nb4-st.ok{background:#f0fdf4;color:#166534;border-color:#bbf7d0}` +
-      `#nb4-st.warn{background:#fffbeb;color:#92400e;border-color:#fde68a}`;
+      `#nb5-pill{position:fixed;bottom:18px;right:14px;background:#0f172a;color:#fff;border:2px solid #22c55e;border-radius:99px;padding:10px 15px;font-size:13px;font-weight:800;box-shadow:0 8px 24px rgba(15,23,42,.35);touch-action:none;display:none;user-select:none;cursor:pointer;line-height:1.2}` +
+      `#nb5-card{position:fixed;top:8px;right:8px;width:338px;max-width:95vw;background:#fff;color:#0f172a;border:1.5px solid #cbd5e1;border-radius:14px;box-shadow:0 16px 42px rgba(15,23,42,.34);overflow:hidden;display:flex;flex-direction:column;margin:0;padding:0}` +
+      `#nb5-hdr{background:linear-gradient(135deg,#0f172a,#1e293b);color:#fff;padding:8px 10px;display:flex;align-items:center;justify-content:space-between;touch-action:none;user-select:none;cursor:move;margin:0}` +
+      `.nb5-ttl{font-size:13px;font-weight:800;display:flex;align-items:center;gap:6px;color:#fff;margin:0}` +
+      `.nb5-badge{font-size:9.5px;background:#22c55e;color:#052e16;padding:1px 6px;border-radius:99px;font-weight:800}` +
+      `.nb5-hbtns{display:flex;gap:5px}` +
+      `.nb5-ib{background:rgba(255,255,255,.16);color:#fff;border:0;border-radius:7px;width:27px;height:27px;font-size:16px;line-height:1;cursor:pointer;display:grid;place-items:center;padding:0;margin:0}` +
+      `#nb5-body{padding:8px 9px 9px;max-height:82vh;overflow-y:auto;-webkit-overflow-scrolling:touch;display:flex;flex-direction:column;gap:6px;background:#fff}` +
+      `#nb5-raw{width:100%;height:46px;border:1.5px solid #cbd5e1;border-radius:8px;padding:5px 7px;font-size:11.5px;color:#0f172a;background:#f8fafc;resize:vertical;outline:0;margin:0;line-height:1.25}` +
+      `#nb5-raw:focus{border-color:#16a34a;background:#fff}` +
+      `.nb5-bar{display:flex;gap:5px;align-items:center}` +
+      `.nb5-btn{min-height:34px;border:0;border-radius:8px;font-size:12px;font-weight:800;cursor:pointer;padding:0 10px;display:inline-flex;align-items:center;justify-content:center;gap:4px;margin:0;line-height:1}` +
+      `.nb5-p{flex:1;background:#2563eb;color:#fff}` +
+      `.nb5-c{background:#e2e8f0;color:#0f172a;padding:0 10px}` +
+      `.nb5-seg{display:flex;background:#f1f5f9;border-radius:8px;padding:2px;border:1px solid #cbd5e1}` +
+      `.nb5-seg button{border:0;background:transparent;padding:5px 8px;font-size:11px;font-weight:800;color:#475569;border-radius:6px;cursor:pointer;margin:0;line-height:1}` +
+      `.nb5-seg button.on{background:#0f172a;color:#fff}` +
+      `.nb5-fields{display:flex;flex-direction:column;gap:3px}` +
+      `.nb5-row{display:flex;align-items:center;gap:4px;margin:0}` +
+      `.nb5-row label{width:98px;font-size:10px;font-weight:700;color:#334155;flex-shrink:0;line-height:1.15;margin:0;display:flex;align-items:center;gap:3px;flex-wrap:wrap}` +
+      `.nb5-tag{font-size:8px;background:#dbeafe;color:#1d4ed8;padding:1px 4px;border-radius:4px;font-weight:800;display:none}` +
+      `.nb5-tag.exp{background:#fef3c7;color:#92400e}` +
+      `.nb5-tag.show{display:inline-block}` +
+      `.nb5-row input{flex:1;min-width:0;padding:4px 6px;border:1px solid #cbd5e1;border-radius:6px;font-size:11.5px;color:#0f172a;background:#fff;outline:0;margin:0;height:26px;line-height:1.2}` +
+      `.nb5-row input:focus{border-color:#16a34a}` +
+      `.nb5-pk{width:26px;height:26px;border:1px solid #cbd5e1;background:#f8fafc;border-radius:6px;font-size:11px;cursor:pointer;flex-shrink:0;padding:0;display:grid;place-items:center;margin:0}` +
+      `.nb5-pk.on{background:#f59e0b;border-color:#d97706;color:#fff}` +
+      `.nb5-sels{display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;margin-top:1px}` +
+      `.nb5-selwrap{display:flex;flex-direction:column;gap:1px}` +
+      `.nb5-selwrap span{font-size:9.5px;font-weight:700;color:#475569}` +
+      `.nb5-selwrap select{width:100%;height:27px;border:1px solid #cbd5e1;border-radius:6px;font-size:11px;font-weight:600;color:#0f172a;background:#f8fafc;padding:0 3px;margin:0}` +
+      `.nb5-msec{background:#f0fdf4;border:1px solid #bbf7d0;border-radius:9px;padding:6px 7px;display:flex;flex-direction:column;gap:4px}` +
+      `.nb5-mhdr{display:flex;justify-content:space-between;align-items:center;font-size:10.5px;font-weight:800;color:#166534}` +
+      `.nb5-rf{border:0;background:#dcfce7;color:#166534;border-radius:6px;padding:2px 7px;font-size:10.5px;font-weight:800;cursor:pointer;margin:0}` +
+      `.nb5-chips{display:flex;flex-wrap:wrap;gap:5px}` +
+      `.nb5-chip{min-height:36px;flex:1;min-width:62px;border:0;border-radius:8px;background:#16a34a;color:#fff;font-size:12.5px;font-weight:800;padding:5px 9px;cursor:pointer;box-shadow:0 2px 6px rgba(22,163,74,.28);margin:0}` +
+      `.nb5-chip:active{transform:scale(.96);background:#15803d}` +
+      `.nb5-chip.empty{background:#64748b;box-shadow:none}` +
+      `.nb5-chip small{font-weight:600;opacity:.9;font-size:10px;margin-left:4px}` +
+      `.nb5-foot{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:10.5px;color:#475569}` +
+      `.nb5-foot label{display:flex;align-items:center;gap:4px;cursor:pointer;font-weight:600;margin:0}` +
+      `#nb5-st{padding:5px 8px;border-radius:7px;font-size:10.5px;font-weight:700;background:#eff6ff;color:#1e40af;border:1px solid #bfdbfe;line-height:1.3}` +
+      `#nb5-st.ok{background:#f0fdf4;color:#166534;border-color:#bbf7d0}` +
+      `#nb5-st.warn{background:#fffbeb;color:#92400e;border-color:#fde68a}`;
     root.appendChild(style);
 
     const shell = D.createElement('div');
     shell.innerHTML =
-      `<div id="nb4-pill">⚡ NID/BC</div>` +
-      `<div id="nb4-card">` +
-      `<div id="nb4-hdr"><div class="nb4-ttl">NID / BC Filler <span class="nb4-badge">v${VER}</span></div>` +
-      `<div class="nb4-hbtns"><button class="nb4-ib" id="nb4-min" title="Minimize">−</button><button class="nb4-ib" id="nb4-cls" title="Close">×</button></div></div>` +
-      `<div id="nb4-body">` +
-      `<textarea id="nb4-raw" placeholder="NID বা Birth Certificate-এর সব তথ্য এখানে Paste করুন..."></textarea>` +
-      `<div class="nb4-bar">` +
-      `<button class="nb4-btn nb4-p" id="nb4-paste">1. Paste &amp; Read</button>` +
-      `<button class="nb4-btn nb4-c" id="nb4-clr">Clear</button>` +
-      `<div class="nb4-seg" title="ID Type"><button id="nb4-t-nid" class="on">NID</button><button id="nb4-t-brn">BC</button></div>` +
+      `<div id="nb5-pill">⚡ NID/BC</div>` +
+      `<div id="nb5-card">` +
+      `<div id="nb5-hdr"><div class="nb5-ttl">NID / BC Filler <span class="nb5-badge">v${VER}</span></div>` +
+      `<div class="nb5-hbtns"><button class="nb5-ib" id="nb5-min" title="Minimize">−</button><button class="nb5-ib" id="nb5-cls" title="Close">×</button></div></div>` +
+      `<div id="nb5-body">` +
+      `<textarea id="nb5-raw" placeholder="NID বা জন্মনিবন্ধনের সব তথ্য এখানে Paste করুন..."></textarea>` +
+      `<div class="nb5-bar">` +
+      `<button class="nb5-btn nb5-p" id="nb5-paste">1. Paste &amp; Read</button>` +
+      `<button class="nb5-btn nb5-c" id="nb5-clr">Clear</button>` +
+      `<div class="nb5-seg" title="ID Type"><button id="nb5-t-nid" class="on">NID</button><button id="nb5-t-brn">BC</button></div>` +
       `</div>` +
-      `<div class="nb4-fields" id="nb4-fields"></div>` +
-      `<div class="nb4-msec">` +
-      `<div class="nb4-mhdr"><span>2. One-Click Fill Member (ফাঁকা ঘর)</span><button class="nb4-rf" id="nb4-rf">↻ Refresh</button></div>` +
-      `<div class="nb4-chips" id="nb4-chips"></div>` +
+      `<div class="nb5-fields" id="nb5-fields"></div>` +
+      `<div class="nb5-sels">` +
+      `<div class="nb5-selwrap"><span>লিঙ্গ</span><select id="nb5-s-gender"><option value="">--</option><option value="Female">নারী</option><option value="Male">পুরুষ</option><option value="Other">অন্যান্য</option></select></div>` +
+      `<div class="nb5-selwrap"><span>ধর্ম</span><select id="nb5-s-religion"><option value="Islam" selected>ইসলাম</option><option value="Hindu">হিন্দু</option><option value="Christian">খ্রিস্টান</option><option value="Buddhist">বৌদ্ধ</option><option value="Other">অন্যান্য</option><option value="">--</option></select></div>` +
+      `<div class="nb5-selwrap"><span>বৈবাহিক</span><select id="nb5-s-marital"><option value="">--</option><option value="Married">বিবাহিত</option><option value="Unmarried">অবিবাহিত</option><option value="Widowed">বিধবা/বিপত্নীক</option><option value="Divorced">তালাকপ্রাপ্ত</option></select></div>` +
       `</div>` +
-      `<div class="nb4-foot"><label><input type="checkbox" id="nb4-empty" checked> শুধু ফাঁকা ঘর পূরণ</label><span id="nb4-cnt"></span></div>` +
-      `<div id="nb4-st">Ready! 1. Paste &amp; Read → 2. Member বাটনে ক্লিক করুন।</div>` +
+      `<div class="nb5-msec">` +
+      `<div class="nb5-mhdr"><span>2. One-Click Auto Fill (ফাঁকা ঘর)</span><button class="nb5-rf" id="nb5-rf">↻ Refresh</button></div>` +
+      `<div class="nb5-chips" id="nb5-chips"></div>` +
+      `</div>` +
+      `<div class="nb5-foot"><label><input type="checkbox" id="nb5-empty" checked> শুধু ফাঁকা ঘর পূরণ</label><span id="nb5-cnt"></span></div>` +
+      `<div id="nb5-st">Ready! 1. Paste &amp; Read → 2. Fill বাটনে ১-ক্লিক করুন।</div>` +
       `</div></div>`;
     root.appendChild(shell);
 
     const $ = (id) => D.getElementById(id);
-    const card = $('nb4-card'), pill = $('nb4-pill'), rawEl = $('nb4-raw'), stEl = $('nb4-st');
-    const chipsBox = $('nb4-chips'), cntEl = $('nb4-cnt');
+    const card = $('nb5-card'), pill = $('nb5-pill'), rawEl = $('nb5-raw'), stEl = $('nb5-st');
+    const chipsBox = $('nb5-chips'), cntEl = $('nb5-cnt');
+    const selGender = $('nb5-s-gender'), selReligion = $('nb5-s-religion'), selMarital = $('nb5-s-marital');
     const inputs = {}, tags = {};
     let currentDob = null, idType = 'NID', rawId13 = '', pickKey = null, memberGroups = [], debounceTimer = null;
 
     const setStatus = (text, kind) => { stEl.textContent = text; stEl.className = kind || ''; };
     const setTag = (key, txt, exp) => {
       const tg = tags[key]; if (!tg) return;
-      if (txt) { tg.textContent = txt; tg.className = 'nb4-tag show' + (exp ? ' exp' : ''); }
-      else { tg.textContent = ''; tg.className = 'nb4-tag'; }
+      if (txt) { tg.textContent = txt; tg.className = 'nb5-tag show' + (exp ? ' exp' : ''); }
+      else { tg.textContent = ''; tg.className = 'nb5-tag'; }
     };
 
     const syncNid13 = (silent) => {
@@ -1005,26 +1184,26 @@
 
     const setIdType = (t) => {
       idType = t === 'BRN' ? 'BRN' : 'NID';
-      $('nb4-t-nid').classList.toggle('on', idType === 'NID');
-      $('nb4-t-brn').classList.toggle('on', idType === 'BRN');
+      $('nb5-t-nid').classList.toggle('on', idType === 'NID');
+      $('nb5-t-brn').classList.toggle('on', idType === 'BRN');
       syncNid13(false);
     };
-    $('nb4-t-nid').onclick = () => setIdType('NID');
-    $('nb4-t-brn').onclick = () => setIdType('BRN');
+    $('nb5-t-nid').onclick = () => setIdType('NID');
+    $('nb5-t-brn').onclick = () => setIdType('BRN');
 
-    const fieldsBox = $('nb4-fields');
-    FIELDS.forEach(([key, label, ph]) => {
-      const row = D.createElement('div'); row.className = 'nb4-row';
+    const fieldsBox = $('nb5-fields');
+    TEXT_FIELDS.forEach(([key, label, ph]) => {
+      const row = D.createElement('div'); row.className = 'nb5-row';
       const lb = D.createElement('label');
       const sp = D.createElement('span'); sp.textContent = label;
-      const tg = D.createElement('span'); tg.className = 'nb4-tag';
+      const tg = D.createElement('span'); tg.className = 'nb5-tag';
       tags[key] = tg;
       lb.append(sp, tg);
       const inp = D.createElement('input'); inp.type = 'text'; inp.placeholder = ph;
       inputs[key] = inp;
-      const pk = D.createElement('button'); pk.className = 'nb4-pk'; pk.textContent = '🎯'; pk.title = 'বক্সে নিজে ট্যাপ করে বসান';
+      const pk = D.createElement('button'); pk.className = 'nb5-pk'; pk.textContent = '🎯'; pk.title = 'বক্সে নিজে ট্যাপ করে বসান';
       pk.onclick = () => {
-        root.querySelectorAll('.nb4-pk').forEach((b) => b.classList.remove('on'));
+        root.querySelectorAll('.nb5-pk').forEach((b) => b.classList.remove('on'));
         if (pickKey === key) { pickKey = null; setStatus('Cancelled.'); }
         else { pickKey = key; pk.classList.add('on'); setStatus('ফর্মের "' + label + '" ঘরে ট্যাপ করুন...', 'warn'); }
       };
@@ -1072,7 +1251,11 @@
         fatherBn, fatherEn: ensureEn(fatherBn, inputs.fatherEn.value.trim(), 'fatherEn'),
         motherBn, motherEn: ensureEn(motherBn, inputs.motherEn.value.trim(), 'motherEn'),
         dob: dob ? dob.dmy : inputs.dob.value.trim(),
-        dobObj: dob, idNo, idType
+        dobObj: dob,
+        idNo, idType,
+        gender: selGender.value,
+        religion: selReligion.value,
+        marital: selMarital.value
       };
     };
 
@@ -1093,47 +1276,81 @@
       if (k === 'dobD') return data.dobObj ? data.dobObj.d : '';
       if (k === 'dobM') return data.dobObj ? data.dobObj.m : '';
       if (k === 'dobY') return data.dobObj ? data.dobObj.y : '';
+      if (k === 'gender') return data.gender;
+      if (k === 'religion') return data.religion;
+      if (k === 'marital') return data.marital;
       return '';
     };
 
-    const fillGroup = (group) => {
+    const fillOneItem = (el, doc, k, data, emptyOnly) => {
+      if (!el || el.disabled || el.readOnly) return 'skip';
+      const val = pickValForKey(k, data);
+      if (!val) return 'nodata';
+      if (el.tagName === 'SELECT') {
+        if (emptyOnly && isSelectFilled(el)) return 'filled_already';
+        return setSelectOpt(el, k, val) ? 'filled' : 'nomatch';
+      }
+      if (emptyOnly && String(el.value || '').trim()) return 'filled_already';
+      const finalVal = k === 'dob' ? fmtDateForEl(el, data.dobObj, val) : val;
+      if (finalVal === '__FP__') return 'filled';
+      setInputVal(el, finalVal);
+      return 'filled';
+    };
+
+    const fillGroup = async (group) => {
       const data = getLiveData();
-      const emptyOnly = $('nb4-empty').checked;
-      if (!KEYS.some((k) => Boolean(data[k]))) {
+      const emptyOnly = $('nb5-empty').checked;
+      if (!ALL_KEYS.some((k) => Boolean(data[k]))) {
         setStatus('আগে 1. Paste & Read বাটনে চাপুন বা তথ্য paste করুন।', 'warn');
         return;
       }
       flashBox(group.box);
-      let filled = 0, skipped = 0, lenWarn = false;
+      const scopeEl = group.isSingle ? group.doc : group.box;
+      let filled = 0, skipped = 0, radioSwitched = false, idFilled = false, lenWarn = false;
 
+      // Step 1: Select ID-type radio ("জাতীয় পরিচিতি নম্বর (এনআইডি)" or "জন্মনিবন্ধন নম্বর") if ID is present
+      if (data.idNo) {
+        radioSwitched = selectIdTypeRadio(scopeEl, group.doc, data.idType);
+      }
+
+      // Step 2: Fill all non-ID fields immediately
       group.items.forEach(({ el, doc }) => {
-        if (el.disabled || el.readOnly) return;
         const k = classifyInput(el, doc);
-        if (!k) return;
-        const val = pickValForKey(k, data);
-        if (!val) return;
-        const curVal = el.tagName === 'SELECT'
-          ? (el.options[el.selectedIndex] && !/select|choose|নির্বাচন|বাছাই/i.test(el.options[el.selectedIndex].text) ? String(el.value || '').trim() : '')
-          : String(el.value || '').trim();
-        if (emptyOnly && curVal) { skipped++; return; }
-        if (el.tagName === 'SELECT') {
-          if ((k === 'dobD' || k === 'dobM' || k === 'dobY') && setSelectDOB(el, k, val)) filled++;
-          return;
-        }
-        const finalVal = k === 'dob' ? fmtDateForEl(el, data.dobObj, val) : val;
-        if (el.maxLength > 0 && finalVal.length > el.maxLength && (k === 'nid' || k === 'brn' || k === 'idBoth')) lenWarn = true;
-        setInputVal(el, finalVal);
-        filled++;
+        if (!k || k === 'nid' || k === 'brn' || k === 'idBoth') return;
+        const res = fillOneItem(el, doc, k, data, emptyOnly);
+        if (res === 'filled') filled++;
+        else if (res === 'filled_already') skipped++;
       });
+
+      // Step 3: Wait briefly if radio switched so React/Vue finishes mounting the NID/BRN box, then re-query & fill ID!
+      if (data.idNo) {
+        if (radioSwitched) await sleep(150);
+        const freshItems = group.isSingle
+          ? collectVisible(group.doc)
+          : collectVisible(group.doc).filter((it) => group.box && group.box.contains(it.el));
+        freshItems.forEach(({ el, doc }) => {
+          const k = classifyInput(el, doc);
+          if (k !== 'nid' && k !== 'brn' && k !== 'idBoth') return;
+          const val = pickValForKey(k, data);
+          if (!val) return;
+          if (el.maxLength > 0 && val.length > el.maxLength) lenWarn = true;
+          const res = fillOneItem(el, doc, k, data, emptyOnly);
+          if (res === 'filled') { filled++; idFilled = true; }
+          else if (res === 'filled_already') { skipped++; idFilled = true; }
+        });
+      }
 
       refreshMembers();
       if (filled > 0) {
-        const extra = (skipped ? ' · ' + skipped + 'টি আগে পূরণ' : '') + (lenWarn ? ' · (maxLength চেক করুন)' : '');
-        setStatus('✓ ' + group.label + ': ' + filled + 'টি ঘর পূরণ হয়েছে!' + extra, 'ok');
+        const extras = [];
+        if (radioSwitched) extras.push(data.idType + ' radio ✓');
+        if (skipped) extras.push(skipped + 'টি আগে পূরণ');
+        if (lenWarn) extras.push('maxLength চেক করুন');
+        setStatus('✓ ' + filled + 'টি ঘর পূরণ হয়েছে!' + (extras.length ? ' (' + extras.join(' · ') + ')' : ''), 'ok');
       } else if (skipped > 0) {
-        setStatus(group.label + '-এর সব ঘর আগে থেকেই পূরণ আছে।', 'warn');
+        setStatus('সব ঘর আগে থেকেই পূরণ আছে।', 'warn');
       } else {
-        setStatus(group.label + '-এ কোনো মিল পাওয়া যায়নি। 🎯 দিয়ে বক্সে ট্যাপ করুন।', 'warn');
+        setStatus('কোনো মিল পাওয়া যায়নি। 🎯 দিয়ে বক্সে ট্যাপ করুন।', 'warn');
       }
     };
 
@@ -1147,18 +1364,21 @@
       }
       memberGroups.forEach((g) => {
         const btn = D.createElement('button');
-        btn.className = 'nb4-chip' + (g.emptyCount === 0 ? ' empty' : '');
+        btn.className = 'nb5-chip' + (g.emptyCount === 0 ? ' empty' : '');
         btn.innerHTML = ES(g.label) + '<small>(' + g.emptyCount + ')</small>';
         btn.onclick = () => fillGroup(g);
         chipsBox.appendChild(btn);
       });
-      cntEl.textContent = memberGroups.length + ' member';
+      cntEl.textContent = memberGroups.length === 1 ? memberGroups[0].emptyCount + ' ফাঁকা' : memberGroups.length + ' member';
     };
 
     const applyParsed = (raw) => {
       const p = parseNIDorBC(raw);
       let cnt = 0;
-      KEYS.forEach((k) => { inputs[k].value = p[k] || ''; setTag(k, ''); if (p[k]) cnt++; });
+      TEXT_FIELDS.forEach(([k]) => { inputs[k].value = p[k] || ''; setTag(k, ''); if (p[k]) cnt++; });
+      selGender.value = p.gender || '';
+      selReligion.value = p.religion || 'Islam';
+      selMarital.value = p.marital || '';
       currentDob = p.dobObj;
       rawId13 = p.rawId13 || '';
       setIdType(p.idType);
@@ -1167,27 +1387,21 @@
       refreshMembers();
 
       if (cnt) {
-        const notes = [];
+        const notes = [p.idType];
         if (p.nidExpanded) notes.push('13→17d');
-        if (p.autoEn.length) notes.push('Auto EN: ' + p.autoEn.length);
-        const miss = [];
-        if (!p.nameBn) miss.push('BN নাম');
-        if (!p.dob) miss.push('DOB');
-        if (!p.idNo) miss.push('ID');
-        setStatus(
-          cnt + '/8 ready (' + p.idType + (notes.length ? ', ' + notes.join(', ') : '') + ')' +
-          (miss.length ? ' · বাকি: ' + miss.join(', ') : '') + ' → Member বাটনে ক্লিক করুন।',
-          cnt >= 4 ? 'ok' : 'warn'
-        );
+        if (p.autoEn.length) notes.push('AutoEN:' + p.autoEn.length);
+        if (p.gender) notes.push(p.gender === 'Female' ? 'নারী' : p.gender === 'Male' ? 'পুরুষ' : 'অন্যান্য');
+        notes.push(p.religion === 'Islam' ? 'ইসলাম' : p.religion);
+        setStatus(cnt + '/8 ready (' + notes.join(' · ') + ') → নিচে Fill ক্লিক করুন।', cnt >= 4 ? 'ok' : 'warn');
       } else {
-        setStatus('তথ্য শনাক্ত হয়নি। NID বা Birth Certificate-এর লেখা copy করুন।', 'warn');
+        setStatus('তথ্য শনাক্ত হয়নি। NID বা জন্মনিবন্ধনের লেখা copy করুন।', 'warn');
       }
     };
 
     rawEl.oninput = () => { clearTimeout(debounceTimer); debounceTimer = setTimeout(() => { if (rawEl.value.trim()) applyParsed(rawEl.value); }, 110); };
     rawEl.onpaste = () => { clearTimeout(debounceTimer); setTimeout(() => applyParsed(rawEl.value), 30); };
 
-    $('nb4-paste').onclick = async () => {
+    $('nb5-paste').onclick = async () => {
       try {
         const txt = await navigator.clipboard.readText();
         if (!txt) { setStatus('Clipboard খালি! আগে তথ্য কপি করুন।', 'warn'); return; }
@@ -1198,13 +1412,16 @@
         setStatus('উপরের বক্সে চেপে ধরে Paste করুন।', 'warn');
       }
     };
-    $('nb4-clr').onclick = () => {
+    $('nb5-clr').onclick = () => {
       rawEl.value = ''; currentDob = null; rawId13 = '';
-      KEYS.forEach((k) => { inputs[k].value = ''; setTag(k, ''); });
+      TEXT_FIELDS.forEach(([k]) => { inputs[k].value = ''; setTag(k, ''); });
+      selGender.value = '';
+      selReligion.value = 'Islam';
+      selMarital.value = '';
       setStatus('Clear হয়েছে। পরের সদস্যের তথ্য Paste করুন।');
       refreshMembers();
     };
-    $('nb4-rf').onclick = () => { refreshMembers(); setStatus(memberGroups.length + 'টি Member সেকশন পাওয়া গেছে।'); };
+    $('nb5-rf').onclick = () => { refreshMembers(); setStatus(memberGroups.length + 'টি সেকশন পাওয়া গেছে।'); };
 
     const attachedDocs = new Set();
     const onDocClick = (e) => {
@@ -1219,12 +1436,13 @@
       if (!val) setStatus('এই ঘরে বসানোর মতো তথ্য নেই।', 'warn');
       else if (t.tagName === 'SELECT') {
         const part = classifyInput(t, doc);
-        if (part === 'dobD' || part === 'dobM' || part === 'dobY') setSelectDOB(t, part, pickValForKey(part, data));
+        if (part) setSelectOpt(t, part, pickValForKey(part, data));
       } else {
-        setInputVal(t, pickKey === 'dob' ? fmtDateForEl(t, data.dobObj, val) : val);
+        const f = pickKey === 'dob' ? fmtDateForEl(t, data.dobObj, val) : val;
+        if (f !== '__FP__') setInputVal(t, f);
         setStatus('✓ নির্বাচিত ঘরে বসানো হয়েছে।', 'ok');
       }
-      pickKey = null; root.querySelectorAll('.nb4-pk').forEach((b) => b.classList.remove('on'));
+      pickKey = null; root.querySelectorAll('.nb5-pk').forEach((b) => b.classList.remove('on'));
       refreshMembers();
     };
     const bindDocListeners = () => {
@@ -1237,7 +1455,7 @@
     const makeDrag = (el, handle, onTap) => {
       let down = false, moved = false, sx = 0, sy = 0, ox = 0, oy = 0;
       handle.onpointerdown = (e) => {
-        if (handle === $('nb4-hdr') && e.target.closest('button')) return;
+        if (handle === $('nb5-hdr') && e.target.closest('button')) return;
         down = true; moved = false; sx = e.clientX; sy = e.clientY;
         const r = el.getBoundingClientRect(); ox = r.left; oy = r.top;
         el.style.right = el.style.bottom = 'auto'; el.style.left = ox + 'px'; el.style.top = oy + 'px';
@@ -1253,18 +1471,18 @@
       };
       handle.onpointerup = () => { if (down && !moved && onTap) onTap(); down = false; };
     };
-    makeDrag(card, $('nb4-hdr'));
+    makeDrag(card, $('nb5-hdr'));
     makeDrag(pill, pill, () => { pill.style.display = 'none'; card.style.display = 'flex'; refreshMembers(); bindDocListeners(); });
-    $('nb4-min').onclick = () => { card.style.display = 'none'; pill.style.display = 'block'; };
-    $('nb4-cls').onclick = () => { card.style.display = 'none'; pill.style.display = 'none'; pickKey = null; };
+    $('nb5-min').onclick = () => { card.style.display = 'none'; pill.style.display = 'block'; };
+    $('nb5-cls').onclick = () => { card.style.display = 'none'; pill.style.display = 'none'; pickKey = null; };
 
-    window._nb4Toggle = () => {
+    window._nb5Toggle = () => {
       const open = card.style.display === 'none';
       card.style.display = open ? 'flex' : 'none';
       pill.style.display = 'none';
       if (open) { refreshMembers(); bindDocListeners(); }
     };
-    window._nb4Cleanup = () => {
+    window._nb5Cleanup = () => {
       attachedDocs.forEach((doc) => { try { doc.removeEventListener('click', onDocClick, true); } catch {} });
       clearTimeout(debounceTimer);
       root.remove();
@@ -1272,6 +1490,6 @@
 
     refreshMembers();
   } catch (err) {
-    alert('NID/BC Filler v4 error: ' + err);
+    alert('NID/BC Filler v5 error: ' + err);
   }
 })();
