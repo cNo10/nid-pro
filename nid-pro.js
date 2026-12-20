@@ -2,7 +2,7 @@
   try {
     const D = document;
     const ROOT_ID = 'nidbc-v6-root';
-    const VER = '6.1';
+    const VER = '6.3';
 
     const existing = D.getElementById(ROOT_ID);
     if (existing && window._nb6Ver === VER && window._nb6Toggle) {
@@ -28,10 +28,10 @@
       ['dob',      'জন্ম তারিখ',        'DD/MM/YYYY'],
       ['idNo',     'NID / জন্মনিবন্ধন', '10 / 13→17 / 17']
     ];
-    const ALL_KEYS = TEXT_FIELDS.map((f) => f[0]).concat(['gender', 'religion', 'marital']);
+    const ALL_KEYS = TEXT_FIELDS.map((f) => f[0]).concat(['gender', 'religion', 'marital', 'yearly']);
 
     const FIELD_SHORT = {
-      nameBn: 'নাম(BN)', nameEn: 'নাম(EN)', nameAny: 'নাম',
+      nameBn: 'নাম(BN)', nameEn: 'নাম(EN)', nameAny: 'নাম', yearly: 'Yearly=0',
       fatherBn: 'পিতা(BN)', fatherEn: 'পিতা(EN)', fatherAny: 'পিতা',
       motherBn: 'মাতা(BN)', motherEn: 'মাতা(EN)', motherAny: 'মাতা',
       nid: 'NID', brn: 'BRN', idBoth: 'ID', dob: 'DOB', dobD: 'দিন', dobM: 'মাস', dobY: 'বছর',
@@ -559,6 +559,7 @@
     const RE_IS_MOTHER = NMR(/mother|মাতা/);
     const RE_IS_SPOUSE = NMR(/spouse|husband|wife|স্বামি|স্ত্রি/);
     const RE_IS_GENDER = NMR(/(?:^|[^a-z])(?:gender|sex)(?:$|[^a-z])|লিঙ্গ/);
+    const RE_IS_YEARLY = NMR(/(?:^|[^a-z])yearly(?:$|[^a-z])|বার্ষিক/);
     const RE_IS_RELIGION = NMR(/(?:^|[^a-z])religion(?:$|[^a-z])|ধর্ম/);
     const RE_IS_MARITAL = NMR(/marital|বৈবাহিক/);
     const RE_IS_RELATION = NMR(/relation|সম্পর্ক|খানা\s*প্রধান|ভাতা\s*কার্যক্রম/);
@@ -578,6 +579,7 @@
       if (RE_IS_RELATION.test(lowerStr)) return null;
       const lang = detectLang(rawStr, lowerStr);
 
+      if (RE_IS_YEARLY.test(lowerStr)) return 'yearly';
       if (RE_IS_GENDER.test(lowerStr)) return 'gender';
       if (RE_IS_RELIGION.test(lowerStr)) return 'religion';
       if (RE_IS_MARITAL.test(lowerStr)) return 'marital';
@@ -612,12 +614,18 @@
       return null;
     };
 
-    // Visual Geometry Label Finder (works on ANY HTML/CSS/React/Vue/Tailwind/Radix structure!)
+    // Geometry candidate cache: avoid re-querying the entire DOM for every field.
+    let geometryNodeCache = new WeakMap();
+    // Visual Geometry Label Finder (works on common HTML/CSS/React/Vue/Tailwind/Radix structures)
     const findLabelByGeometry = (el, rootNode) => {
       const er = el.getBoundingClientRect();
       if (!er.width || !er.height) return '';
       const qScope = rootNode && rootNode.querySelectorAll ? rootNode : (el.ownerDocument || D);
-      const nodes = qScope.querySelectorAll('label, legend, p, span, strong, b, th, td, h1, h2, h3, h4, h5, h6, div');
+      let nodes = geometryNodeCache.get(qScope);
+      if (!nodes) {
+        nodes = [...qScope.querySelectorAll('label, legend, p, span, strong, b, th, td, h1, h2, h3, h4, h5, h6, div')];
+        geometryNodeCache.set(qScope, nodes);
+      }
       const cands = [];
       for (let i = 0; i < nodes.length; i++) {
         const nd = nodes[i];
@@ -1037,13 +1045,13 @@
     // Custom Dropdown (Radix / shadcn / Ant / MUI / Headless UI / Vue-Select) Auto-Clicker!
     const setCustomDropdown = async (el, doc, key, val) => {
       fireClick(el);
-      await sleep(120);
+      await sleep(45);
       const optSel = '[role="option"], [data-radix-collection-item], .ant-select-item-option, .p-dropdown-item, .select2-results__option, ul[role="listbox"] li, [role="listbox"] div, [role="menuitem"], .dropdown-item';
       let optNodes = [];
-      for (let attempt = 0; attempt < 4; attempt++) {
+      for (let attempt = 0; attempt < 3; attempt++) {
         optNodes = [...doc.querySelectorAll(optSel)].filter((n) => !isPopupEl(n) && isVisible(n) && getText(n).length > 0 && getText(n).length < 60);
         if (optNodes.length) break;
-        await sleep(70);
+        await sleep(35);
       }
       if (!optNodes.length) {
         try { el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); } catch {}
@@ -1052,7 +1060,7 @@
       const hit = matchOptionFromList(optNodes, key, val);
       if (hit) {
         fireClick(hit);
-        await sleep(60);
+        await sleep(25);
         flashEl(el, true);
         return true;
       }
@@ -1083,12 +1091,17 @@
     style.textContent =
       `#${ROOT_ID} *{box-sizing:border-box!important;font-family:system-ui,-apple-system,"Segoe UI",Arial,sans-serif!important;-webkit-tap-highlight-color:transparent;letter-spacing:normal;text-transform:none}` +
       `#nb6-pill{position:fixed;bottom:18px;right:14px;background:#0f172a;color:#fff;border:2px solid #22c55e;border-radius:99px;padding:10px 15px;font-size:13px;font-weight:800;box-shadow:0 8px 24px rgba(15,23,42,.35);touch-action:none;display:none;user-select:none;cursor:pointer;line-height:1.2}` +
-      `#nb6-card{position:fixed;top:8px;right:8px;width:334px;max-width:95vw;background:#fff;color:#0f172a;border:1.5px solid #cbd5e1;border-radius:14px;box-shadow:0 16px 42px rgba(15,23,42,.34);overflow:hidden;display:flex;flex-direction:column;margin:0;padding:0}` +
+      `#nb6-card{position:fixed;top:8px;right:8px;width:334px;max-width:95vw;background:#fff;color:#0f172a;border:1.5px solid #cbd5e1;border-radius:14px;box-shadow:0 16px 42px rgba(15,23,42,.34);overflow:hidden;display:flex;flex-direction:column;margin:0;padding:0;transform-origin:top right;animation:nb6-enter .16s cubic-bezier(.2,.8,.2,1) both;will-change:transform,opacity}` +
+      `@keyframes nb6-enter{from{opacity:0;transform:translateY(-6px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}` +
+      `#nb6-card.nb6-exit{animation:nb6-exit .12s ease-in both;pointer-events:none}` +
+      `@keyframes nb6-exit{to{opacity:0;transform:translateY(-4px) scale(.99)}}` +
       `#nb6-hdr{background:linear-gradient(135deg,#0f172a,#1e293b);color:#fff;padding:8px 10px;display:flex;align-items:center;justify-content:space-between;touch-action:none;user-select:none;cursor:move;margin:0}` +
       `.nb6-ttl{font-size:13px;font-weight:800;display:flex;align-items:center;gap:6px;color:#fff;margin:0}` +
       `.nb6-badge{font-size:9.5px;background:#22c55e;color:#052e16;padding:1px 6px;border-radius:99px;font-weight:800}` +
       `.nb6-hbtns{display:flex;gap:4px}` +
-      `.nb6-ib{background:rgba(255,255,255,.16);color:#fff;border:0;border-radius:7px;width:27px;height:27px;font-size:14px;font-weight:800;line-height:1;cursor:pointer;display:grid;place-items:center;padding:0;margin:0}` +
+      `.nb6-ib{background:rgba(255,255,255,.16);color:#fff;border:0;border-radius:7px;width:27px;height:27px;font-size:14px;font-weight:800;line-height:1;cursor:pointer;display:grid;place-items:center;padding:0;margin:0;transition:background .12s,transform .12s}` +
+      `.nb6-ib:active,.nb6-btn:active,.nb6-chip:active{transform:scale(.96)}` +
+      `.nb6-logo{width:27px;height:27px;object-fit:cover;border-radius:7px;display:block}` +
       `#nb6-body{padding:8px 9px 9px;max-height:82vh;overflow-y:auto;-webkit-overflow-scrolling:touch;display:flex;flex-direction:column;gap:6px;background:#fff}` +
       `#nb6-raw{width:100%;height:46px;border:1.5px solid #cbd5e1;border-radius:8px;padding:5px 7px;font-size:11.5px;color:#0f172a;background:#f8fafc;resize:vertical;outline:0;margin:0;line-height:1.25}` +
       `#nb6-raw:focus{border-color:#16a34a;background:#fff}` +
@@ -1135,7 +1148,7 @@
       `<div id="nb6-pill">⚡ NID/BC</div>` +
       `<div id="nb6-card">` +
       `<div id="nb6-hdr"><div class="nb6-ttl">NID / BC Filler <span class="nb6-badge">v${VER}</span></div>` +
-      `<div class="nb6-hbtns"><button class="nb6-ib" id="nb6-dbg-btn" title="Copy Form Diagnostic (No personal data)">?</button><button class="nb6-ib" id="nb6-min" title="Minimize">−</button><button class="nb6-ib" id="nb6-cls" title="Close">×</button></div></div>` +
+      `<div class="nb6-hbtns"><button class="nb6-ib" id="nb6-dbg-btn" title="Copy Form Diagnostic (No personal data)"><img class="nb6-logo" alt="NID Filler logo" src="data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAQDAwQDAwQEBAQFBQQFBwsHBwYGBw4KCggLEA4RERAOEA8SFBoWEhMYEw8QFh8XGBsbHR0dERYgIh8cIhocHRz/2wBDAQUFBQcGBw0HBw0cEhASHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBz/wAARCABgAGADASIAAhEBAxEB/8QAHQAAAgICAwEAAAAAAAAAAAAAAgcBCAUGAAQJA//EAD0QAAEDAwIEAwYCBwgDAAAAAAECAwQABREGIQcSMUFRYYEIExQicZEVMhYXIzRCYqEkQ0RSgoOSwaKx0v/EABoBAAIDAQEAAAAAAAAAAAAAAAEFAAIDBAb/xAAkEQABBAIBBQEAAwAAAAAAAAAAAQIDEQQSMRMhQVHBBRQi0f/aAAwDAQACEQMRAD8AuBnbFSDk0A3osedbFAhUjeoTvSj4/cYv1U6daRAShd8uGUR+YcyWR3WU/wAR7AeNVUg2JcuNb465EyQzHjo/M68sIQPU7Vrv6y9FFRT+ltjyPGc2B9ycV5q624m33VkpKb5d5lxkn50tOOkobJ74BCRWnXFB50KElttZSDyg5J8xtn/1VbLUeuka+2qY225GucF9twZQpmShYV22wd675GD9K8gLXfZFtktrW48vlIUHUApWn6HwqyfCv2mNR6YusSFep/43px0JyHN346T3Qs7nf+FX0zRsFF6qBXWsfYdQWzVNqYudomNy4L4+VxG2COqSDuCO4PSsjjIooAA1zFTUd6JAsUWBUAUQHapZCR1qh/tr3Z53X1ujRQpamIHLhOTyrUojm8vl2q+IG9U2kadTrD2hbs5NbXIjw5jri0LOUnkwlAPkMA4+lZSO1aqmkTN3I0rND4Oa2u60SGbU7yvAKCiQBjG1Zxj2etYpjvSHmEoUDzEKVkqNX9aisB1QbZRjOOlYu4xlnnbDWEmlTs2TxQ7Z+fF5s8/rvwo1BZGlPvRgsg83vkuHnR6dDWJtkqO8fh5wWy0MhLrZwY6//g9cVeu9ab+KZWlbSVpUMYI61XvW3BCVMkPPWiOkOqySyFYCq1x87ZdZDHJ/ORqbRDG9ljWFwsWo/wBG5MlEy03pPM0830RIQnYjt8yRg48BVxDXnhwFsky38RNPW9LcyLMauKBIjKBHuyMkqz2GB26969EVDemaKKHJSnzVgmhxmjI3O9RVioeNq4POuA1INAhIFKKLYkWfVnEKcyhCZLzjS21rGyQ4jnOfXf0pvp3OO1LWHbVSI16SuUp9551v3xcXzcuEfl+m/TtXLlP1br7O3CiVztvX0r9rC+PwUqCeJc+NJWojlbZTyk+AwNq2jhXcNQzIslMu9/isZKSpD8hOFAjqM+NbNeeGNmuCGG3GEpbjvfENpbSAltw4yseBOBk+QrbrBpC32i2PNw0n9qhSlrUokqUeu57+NKZX7NpPg7ii0da/RD8Q9Q3+bJTDhXs2xhKikqYaK3FnGTgDfYb1qWmnFyrjHej8QpsiQ05/iGgG1H/Lv1pz6j0nEW7GuIbcbloAQXm8jAOepHTpjPesBbtBWuGW2mYraWgsqS2UgpSo9VAdj59atFKjUpfgJYFe7b/RlWTTzUvi/Z72mO2lxFgU68tCdisr92D9iftTfPWlC5akDVGiFJlrbmNNhASFkc7YcyrboTj+hNN403gfslehDkx6Ki3yAR3zQmjIoFbV0WcwQNFQkeFFmopA07EUteZNjvV0hKd/ele/SDjsSMfbHXzpkitH4n29QtLN3ab5lQFH3/KNyyrYn/SQD5DNcuTFu208HXiT9N1Lwpgr3eINqguS7hJRHhpIBcUepPYDufKlTqLVt3uV/RIssOSmK20ltDs6V8O2lBHze7byMkjuoHpWauMK365hW+3THnVx0u+85mzgqx2z1FTq62xtL2ZX4LY40gJTlZkEqWoD+ZWSfU0obqnPI/RVVeaQWLWor1arvcX7hFcft8oBLj8GWXMoSQU87ee2B+UCmtpi4s3llmbHdS7FcHMlwf1z5+VaRb7LB1Xbg7crQ3DedSFNKjL5VJ9U4OPKstaW2tKWF6EpXIgPlSVk45hjxq9NcvblCj3Ky6W0UadtgNX3X1mmodUU2ZlXypUMErBJJ+wx601T1rUuHtpVA09HlSWENz5gLqzyjmSg/kRnrgJxt4k1tYG9OIY9G9/J5/Il6jkrwQTihxUmoz4VsYEg4FEnpQj61OQAT2SMk9gPOoQIV17lNiW23Spc9xDcJltSnlOflCehyO+c4x3zilprb2h9BaIWth+7C5XFJx8HbAHlZ8CrPIn1PpVZuJftB3LiLcYTCGFWzTMWUy6qGF8ynilxKipxQwDgDZI2Hmd6ATetYaV1Hoy5vy9KPExUrVzW9/q0e4ST28u3jSU11xe1bJjuW24ofhrJwRychONjnyq/2vtGLll282tBkNvj3jzKBlRyM86R3BG5HXuKrprDT7NyaKvhm32sHYgbfek7pFhfrK2/SjtkfXZtE6vaFftIcWL9GcjRoqVScEAJKeb0xT80BCnal1BCmahwtlpwOogoHMMg5+bxP8vTPjWq2TTce1urcDDbZAycJAx60/uFmkHICFaou6TGt0VpUlptwYU6EpKudQPRAAyPHr063jf1Xo2NteyskSwxq6V1+hpwbjFu0CNPhPIfiSm0vNOoOQtChkGvqaoTwp9oW8cOWnIy434np95anEwlucimCpROW1YOM53SRg9djVmdE+0noDW/u2U3M2mevb4a5gNb+Ac3QfuKaiahuHfvQ5oUrS4hDiFBSFjKVJOQoeIPepG9EBV3VftiMNB1nTNgK1DZMq4r2+obR/2qkHrTjJrLXQW3dr0+Yaj+6x/2TP8AwTjPrmtIUoDYbV13M+n1qBOR0lbynAPy7AnxrIuY9zynGFDBFYxlLqSFIdKU5/KoZSa7gKlDKuhNRAnp37POrTrPg9pee4srlMR/gpBJ3LjJ5CT9QAfWte44s6W07Hbucu9QbNc5SsJaeyUy/ElKQSMd1gY8c0qvYr1p8HpvV1icCnnokpuVFjpPzLLqSkpHh8zYJPbc0qeOenNYR9Xy73quUici7urQw80CG4xQP3dIPQJTgjx3PXNXZisyF0k4Ik74P7sXuWN4K2LSWrFyLt+OW29z4ah/YYxJRG8FrCwCsnscco8zWS9qLV36I8IL2llZTLu3Lbm1Z3/aH5//AACqqZwA0tqa5awTf9Pz1W5NmcTzvAFQfUr+4I6FBTkqz2x3xTB9tDVq7kjR9mU2WHfduz5DGc8izhCRnuNlY+tH+MzGRWx8BdkPyF3kXuVcS4FscqRtjH0roBJQ6SMgq/qa+iFKQflPpXwDbnveZ11RHYAYSPSsSG/6L4t6u0EoJst6kMxs5MVZ94yf9tWR9sGrA6R9sRCw0zqew5PRUm2rx6lpf/SqqQkeg7UQPLv3o2Cj/9k="></button><button class="nb6-ib" id="nb6-min" title="Minimize">−</button><button class="nb6-ib" id="nb6-cls" title="Close">×</button></div></div>` +
       `<div id="nb6-body">` +
       `<textarea id="nb6-raw" placeholder="NID বা জন্মনিবন্ধনের সব তথ্য এখানে Paste করুন..."></textarea>` +
       `<div class="nb6-bar">` +
@@ -1267,6 +1280,7 @@
       if (k === 'gender') return data.gender;
       if (k === 'religion') return data.religion;
       if (k === 'marital') return data.marital;
+      if (k === 'yearly') return '0';
       return '';
     };
 
@@ -1325,13 +1339,11 @@
       // 4. Poll up to 600ms for NID / BRN input after switching radio, then fill it!
       if (data.idNo) {
         let idTargets = [];
-        for (let t = 0; t < (radioSwitched ? 8 : 1); t++) {
-          const fresh = group.isSingle
-            ? collectVisible(group.doc)
-            : collectVisible(group.doc).filter((x) => group.box && group.box.contains(x.el));
+        for (let t = 0; t < (radioSwitched ? 5 : 1); t++) {
+          const fresh = (radioSwitched ? collectVisible(group.doc) : group.items).filter((x) => group.isSingle || !group.box || group.box.contains(x.el));
           idTargets = fresh.filter((x) => x.key === 'nid' || x.key === 'brn' || x.key === 'idBoth');
           if (idTargets.length) break;
-          await sleep(75);
+          await sleep(45);
         }
         for (const it of idTargets) {
           const val = pickValForKey(it.key, data);
@@ -1358,6 +1370,7 @@
     };
 
     const refreshMembers = () => {
+      geometryNodeCache = new WeakMap();
       memberGroups = detectMembers();
       chipsBox.innerHTML = '';
       if (!memberGroups.length) {
@@ -1505,14 +1518,14 @@
     };
     makeDrag(card, $('nb6-hdr'));
     makeDrag(pill, pill, () => { pill.style.display = 'none'; card.style.display = 'flex'; refreshMembers(); bindDocListeners(); });
-    $('nb6-min').onclick = () => { card.style.display = 'none'; pill.style.display = 'block'; };
-    $('nb6-cls').onclick = () => { card.style.display = 'none'; pill.style.display = 'none'; pickKey = null; };
+    $('nb6-min').onclick = () => { card.classList.add('nb6-exit'); setTimeout(() => { card.style.display = 'none'; card.classList.remove('nb6-exit'); pill.style.display = 'block'; }, 120); };
+    $('nb6-cls').onclick = () => { card.classList.add('nb6-exit'); setTimeout(() => { card.style.display = 'none'; card.classList.remove('nb6-exit'); pill.style.display = 'none'; }, 120); pickKey = null; };
 
     window._nb6Toggle = () => {
       const open = card.style.display === 'none';
       card.style.display = open ? 'flex' : 'none';
       pill.style.display = 'none';
-      if (open) { refreshMembers(); bindDocListeners(); }
+      if (open) { card.style.animation = 'none'; void card.offsetWidth; card.style.animation = ''; refreshMembers(); bindDocListeners(); }
     };
     window._nb6Cleanup = () => {
       attachedDocs.forEach((doc) => { try { doc.removeEventListener('click', onDocClick, true); } catch {} });
@@ -1525,15 +1538,15 @@
     let scanQueued = false;
     const formObserver = new MutationObserver((records) => {
       const relevant = records.some((rec) => {
-        const target = rec.target;
-        if (root.contains(target)) return false;
-        return [...rec.addedNodes].some((n) => n.nodeType === 1 && !root.contains(n)) || rec.type === 'attributes';
+        if (root.contains(rec.target) || rec.type !== 'childList') return false;
+        for (const n of rec.addedNodes) if (n.nodeType === 1 && !root.contains(n)) return true;
+        return false;
       });
       if (!relevant || scanQueued) return;
       scanQueued = true;
-      setTimeout(() => { scanQueued = false; try { bindDocListeners(); refreshMembers(); } catch {} }, 180);
+      setTimeout(() => { scanQueued = false; try { bindDocListeners(); refreshMembers(); } catch {} }, 240);
     });
-    try { formObserver.observe(D.body || D.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-label', 'aria-labelledby', 'placeholder', 'name', 'id', 'role'] }); } catch {}
+    try { formObserver.observe(D.body || D.documentElement, { childList: true, subtree: true }); } catch {}
 
     refreshMembers();
   } catch (err) {
