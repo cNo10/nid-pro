@@ -2,7 +2,7 @@
   try {
     const D = document;
     const ROOT_ID = 'nidbc-v6-root';
-    const VER = '7.1';
+    const VER = '7.2';
 
     const existing = D.getElementById(ROOT_ID);
     if (existing && window._nb6Ver === VER && window._nb6Toggle) {
@@ -419,7 +419,7 @@
 
       const lowerNm = NM(text).toLowerCase();
       const isBC = /(?:bdris|everify|birth\s*reg|birth\s*cert|জন্ম\s*নিবন্ধন|নিবন্ধন\s*বই|নিবন্ধিত\s*ব্যক্তির|date\s*of\s*birth\s*in\s*word|নিবন্ধনের\s*তারিখ|ইস্যুর\s*তারিখ)/.test(lowerNm);
-      const isNID = /(?:national\s*id|nid\b|smart\s*card|জাতিয়\s*পরিচ|এন\s*আই\s*ডি|পরিচিতি\s*নম্ব|ভোটার\s*নং|\bpin\b)/.test(lowerNm);
+      const isNID = /(?:national\s*id|nid\b|smart\s*card|জাতিয়\s*পরিচ|এন\s*আই\s*ডি|পরিচিতি\s*নম্ব|ভোটার\s*নং|\bpin\b)/.test(lowerNm.split('\n').filter((ln) => !/(?:father|mother|পিতা|মাতা)/.test(ln)).join('\n'));
       out.idType = (isBC && !isNID) ? 'BRN' : 'NID';
 
       let nidVal = '', brnVal = '', pinVal = '', hasSpouse = false, explicitReligion = '';
@@ -509,6 +509,11 @@
       });
       out.religion = explicitReligion || 'Islam';
       out.religionDefaulted = !explicitReligion;
+      if (!out.marital && out.dobObj) {
+        const t = new Date(), o = out.dobObj;
+        const age = t.getFullYear() - o.yn - (t.getMonth() + 1 < +o.m || (t.getMonth() + 1 === +o.m && t.getDate() < +o.d) ? 1 : 0);
+        if (age >= 0 && age < 18) out.marital = 'Unmarried';
+      }
       if (!out.marital && hasSpouse) out.marital = 'Married';
       if (!out.gender) {
         if (/\bfemale\b|মহিলা|নারি/i.test(NM(text))) out.gender = 'Female';
@@ -563,6 +568,7 @@
     const RE_IS_YEARLY = NMR(/(?:^|[^a-z])(?:yearly(?:\s+income)?|annual(?:\s+income)?)(?:$|[^a-z])|বার্ষিক(?:\s*আয়)?|বাৎসরিক(?:\s*আয়)?/);
     const RE_IS_RELIGION = NMR(/(?:^|[^a-z])religion(?:$|[^a-z])|ধর্ম/);
     const RE_IS_MARITAL = NMR(/marital|বৈবাহিক/);
+    const RE_IS_HEALTH = NMR(/(?:স্বাস্থ্য|শারীরিক)(?:গত)?\s*(?:অবস্থা|সক্ষমতা)|কর্মক্ষমতা|health\s*(?:status|condition)/);
     const RE_IS_RELATION = NMR(/relation|সম্পর্ক|খানা\s*প্রধান|ভাতা\s*কার্যক্রম/);
     const RE_IS_DOB = NMR(/(?:^|[^a-z])dob(?:$|[^a-z])|date\s*of\s*birth|dateofbirth|birth\s*date|birthdate|জন্ম[\s\-]*তারিখ|জন্মতারিখ/);
     const RE_IS_BPLACE = NMR(/birth\s*place|place\s*of\s*birth|জন্ম\s*স্থান|জন্মস্থান|registration\s*date|issue\s*date|নিবন্ধনের\s*তারিখ|প্রদানের\s*তারিখ|মৃত্যু/);
@@ -584,6 +590,7 @@
       if (RE_IS_GENDER.test(lowerStr)) return 'gender';
       if (RE_IS_RELIGION.test(lowerStr)) return 'religion';
       if (RE_IS_MARITAL.test(lowerStr)) return 'marital';
+      if (RE_IS_HEALTH.test(lowerStr)) return 'health';
 
       if (RE_IS_FATHER.test(lowerStr)) {
         if (RE_REL_BAD.test(lowerStr)) return null;
@@ -822,16 +829,16 @@
           ? (RE_IS_BRN.test(tx) && !RE_IS_NID.test(tx)) || /(?:^|\b)(?:brn|birth|bdris)(?:\b|$)/.test(tx)
           : (RE_IS_NID.test(tx) && !RE_IS_BRN.test(tx)) || /(?:^|\b)nid(?:\b|$)/.test(tx);
       });
-      if (!target) return false;
+      if (!target) return null;
       const isChecked = target.tagName === 'INPUT' ? target.checked : target.getAttribute('aria-checked') === 'true';
-      if (isChecked) return false;
+      if (isChecked) return { radio: target, changed: false };
       try { target.click(); } catch {}
       if (target.tagName === 'INPUT') {
         target.checked = true;
         try { target.dispatchEvent(new Event('input', { bubbles: true })); } catch {}
         try { target.dispatchEvent(new Event('change', { bubbles: true })); } catch {}
       }
-      return true;
+      return { radio: target, changed: true };
     };
 
     // --- Collect ALL visible interactive form controls (deduping custom wrappers containing native inputs) ---
@@ -1038,6 +1045,10 @@
               !(key === 'marital' && canon === 'Married' && /(?:অবিবাহিত|unmarried)/.test(ot)));
           });
       }
+      if (key === 'health') {
+        const w = NM('কর্মক্ষম');
+        return list.find((o) => getT(o) === w) || list.find((o) => getT(o).startsWith(w) && !/(?:নয়|না|অক্ষম)/.test(getT(o).slice(w.length)));
+      }
       const tg = NM(val).trim().toLowerCase();
       return list.find((o) => getT(o) === tg || getV(o) === tg) || list.find((o) => getT(o).includes(tg));
     };
@@ -1124,6 +1135,9 @@
       `.nb6-logo{width:27px;height:27px;object-fit:cover;border-radius:7px;display:block}` +
       `#nb6-body{padding:8px 9px 9px;flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;display:flex;flex-direction:column;gap:6px;background:#fff}` +
       `#nb6-body>*{flex-shrink:0}` +
+      `#nb6-card.mini{width:250px}` +
+      `#nb6-card.mini .nb6-bar,#nb6-card.mini .nb6-fields,#nb6-card.mini .nb6-sels,#nb6-card.mini .nb6-foot,#nb6-card.mini #nb6-grip,#nb6-card.mini .nb6-msec:not(.multi),#nb6-card.mini .nb6-badge{display:none}` +
+      `#nb6-card.mini #nb6-raw{height:34px}` +
       `#nb6-grip{height:18px;flex-shrink:0;cursor:ns-resize;touch-action:none;background:#f1f5f9;border-top:1px solid #e2e8f0;display:grid;place-items:center}` +
       `#nb6-grip::after{content:"";width:44px;height:4px;border-radius:4px;background:#94a3b8}` +
       `#nb6-raw{width:100%;height:46px;border:1.5px solid #cbd5e1;border-radius:8px;padding:5px 7px;font-size:11.5px;color:#0f172a;background:#f8fafc;resize:vertical;outline:0;margin:0;line-height:1.25}` +
@@ -1172,7 +1186,7 @@
       `<div id="nb6-pill">⚡ NID/BC</div>` +
       `<div id="nb6-card">` +
       `<div id="nb6-hdr"><div class="nb6-ttl">NID / BC Filler <span class="nb6-badge">v${VER}</span></div>` +
-      `<div class="nb6-hbtns"><button class="nb6-ib" id="nb6-dbg-btn" title="Copy Form Diagnostic (No personal data)"><img class="nb6-logo" alt="NID Filler logo" src="data:image/jpeg;base64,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"></button><button class="nb6-ib" id="nb6-min" title="Minimize">−</button><button class="nb6-ib" id="nb6-cls" title="Close">×</button></div></div>` +
+      `<div class="nb6-hbtns"><button class="nb6-ib" id="nb6-more" title="বিস্তারিত দেখুন / লুকান">▾</button><button class="nb6-ib" id="nb6-dbg-btn" title="Copy Form Diagnostic (No personal data)"><img class="nb6-logo" alt="NID Filler logo" src="data:image/jpeg;base64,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"></button><button class="nb6-ib" id="nb6-min" title="Minimize">−</button><button class="nb6-ib" id="nb6-cls" title="Close">×</button></div></div>` +
       `<div id="nb6-body">` +
       `<textarea id="nb6-raw" placeholder="NID বা জন্মনিবন্ধনের সব তথ্য এখানে Paste করুন..."></textarea>` +
       `<button class="nb6-btn nb6-one" id="nb6-one">⚡ One Click: Paste &amp; Fill</button>` +
@@ -1192,7 +1206,6 @@
       `<div class="nb6-chips" id="nb6-chips"></div>` +
       `</div>` +
       `<div class="nb6-foot"><label><input type="checkbox" id="nb6-empty" checked> শুধু ফাঁকা ঘর পূরণ</label><span id="nb6-cnt"></span></div>` +
-      `<div class="nb6-foot"><label><input type="checkbox" id="nb6-no" checked> হ্যা/না প্রশ্নে ডিফল্ট "না"</label></div>` +
       `<div id="nb6-st">Ready! 1. Paste &amp; Read → 2. Fill ক্লিক করুন।</div>` +
       `<textarea id="nb6-dbg" readonly placeholder="Diagnostic..."></textarea>` +
       `</div><div id="nb6-grip" title="টেনে ছোট-বড় করুন"></div></div>`;
@@ -1307,6 +1320,7 @@
       if (k === 'religion') return data.religion;
       if (k === 'marital') return data.marital;
       if (k === 'yearly') return '0';
+      if (k === 'health') return 'কর্মক্ষম';
       return '';
     };
 
@@ -1332,7 +1346,7 @@
     };
 
     const DEFAULT_NO_Q = [/চাকুরিজীবী|চাকরিজীবী|চাকুরীজীবী|MPO/i, /প্রতিবন্ধী/, /সামাজিক\s*নিরাপত্তা/, /সমাজসেবা\s*অধিদ|প্রশিক্ষণ\s*বা\s*আর্থিক/].map(NMR);
-    const RE_OPTION_WORD = NMR(/^(?:হ্যা|হ্যাঁ|হাঁ|না|yes|no|\*)?$/i);
+    const RE_OPTION_WORD = NMR(/^(?:হ্যা|হ্যাঁ|হাঁ|না|yes|no|পুরুষ|নারী|মহিলা|\*)?$/i);
     const RADIO_SEL = 'input[type=radio],[role="radio"]';
     const optionText = (r, doc) => {
       let lb = r.closest('label');
@@ -1370,6 +1384,28 @@
       return count;
     };
 
+    const selectChoiceRadios = (scopeEl, doc, data) => {
+      const scope = scopeEl === doc ? doc.body : scopeEl;
+      const groups = new Map();
+      for (const r of scope.querySelectorAll(RADIO_SEL)) {
+        if (isPopupEl(r) || r.disabled || !r.parentElement.getClientRects().length) continue;
+        const gk = r.name || r.closest('[role="radiogroup"]') || r.parentElement.parentElement;
+        if (!groups.has(gk)) groups.set(gk, []);
+        groups.get(gk).push(r);
+      }
+      let count = 0;
+      for (const radios of groups.values()) {
+        const q = questionBefore(radios[0], scope, doc);
+        const key = classifyText(q, cleanHint(q).toLowerCase());
+        if (!['gender', 'religion', 'marital', 'health'].includes(key) || isAnswered(radios[0], scope)) continue;
+        const val = pickValForKey(key, data);
+        if (!val) continue;
+        const hit = matchOptionFromList(radios.map((r) => ({ r, text: optionText(r, doc), value: r.value })), key, val);
+        if (hit) { hit.r.click(); count++; }
+      }
+      return count;
+    };
+
     const fillGroup = async (group) => {
       const data = getLiveData();
       const emptyOnly = $('nb6-empty').checked;
@@ -1384,7 +1420,8 @@
       const missedNames = [];
 
       // 1. Switch ID-type radio first ("জাতীয় পরিচিতি নম্বর" / "জন্মনিবন্ধন নম্বর")
-      if (data.idNo) radioSwitched = selectIdTypeRadio(scopeEl, group.doc, data.idType);
+      const idRadio = data.idNo ? selectIdTypeRadio(scopeEl, group.doc, data.idType) : null;
+      radioSwitched = Boolean(idRadio && idRadio.changed);
 
       // 2. One fresh scan right before filling (give the page a moment if the radio changed)
       if (radioSwitched) await sleep(30);
@@ -1402,26 +1439,46 @@
         else if (res === 'nomatch') missedNames.push(FIELD_SHORT[k] || k);
       }
 
-      // 4. Poll up to 600ms for NID / BRN input after switching radio, then fill it!
+      // 4. ID number: by label first, otherwise the first free box after the ID-type radios
       if (data.idNo) {
-        let idTargets = [];
+        const inGroup = (x) => group.isSingle || !group.box || group.box.contains(x.el);
         const isId = (x) => x.key === 'nid' || x.key === 'brn' || x.key === 'idBoth';
-        idTargets = safeItems.filter((x) => isId(x) && x.el.isConnected);
-        for (let t = 0; t < 8 && !idTargets.length; t++) {
-          await sleep(25);
-          idTargets = collectVisible(group.doc).filter((x) => isId(x) && (group.isSingle || !group.box || group.box.contains(x.el)));
+        const findTargets = (items) => {
+          const byLabel = items.filter((x) => isId(x) && x.el.isConnected && x.el.tagName === 'INPUT' && !x.el.readOnly && !x.el.disabled);
+          if (!idRadio || !idRadio.radio.isConnected) return byLabel;
+          const own = data.idType === 'BRN' ? 'brn' : 'nid';
+          const exact = byLabel.filter((x) => x.key === own || x.key === 'idBoth');
+          if (exact.length) return exact;
+          if (byLabel.length === 1) return [{ ...byLabel[0], key: 'idBoth' }];
+          const next = items.find((x) => x.el.tagName === 'INPUT' && /^(?:text|number|tel|search|)$/.test(x.el.getAttribute('type') || '') &&
+            (idRadio.radio.compareDocumentPosition(x.el) & 4));
+          return next && (!next.key || /Any$/.test(next.key)) ? [{ ...next, key: 'idBoth' }] : [];
+        };
+        let idTargets = findTargets(radioSwitched ? collectVisible(group.doc).filter(inGroup) : safeItems);
+        for (let t = 0; t < 30 && !idTargets.length; t++) {
+          await sleep(50);
+          idTargets = findTargets(collectVisible(group.doc).filter(inGroup));
         }
+        let idDone = false;
         for (const it of idTargets) {
           const val = pickValForKey(it.key, data);
           if (!val) continue;
           if (it.el.maxLength > 0 && val.length > it.el.maxLength) lenWarn = true;
           const res = await fillOneItem(it.el, it.doc, it.key, data, emptyOnly);
-          if (res === 'filled') { filled++; filledNames.push(FIELD_SHORT[it.key] || it.key); }
-          else if (res === 'filled_already') skipped++;
+          if (res === 'filled') {
+            filled++; filledNames.push(FIELD_SHORT[it.key] || it.key); idDone = true;
+            // some forms clear the box while re-drawing after the radio change
+            if (radioSwitched) { await sleep(150); if (it.el.isConnected && !it.el.value) setInputVal(it.el, val); }
+          }
+          else if (res === 'filled_already') { skipped++; idDone = true; }
         }
+        if (!idDone) missedNames.push(data.idType === 'BRN' ? 'জন্মনিবন্ধন নম্বর' : 'NID নম্বর');
       }
 
-      const noCount = $('nb6-no').checked ? selectDefaultNo(scopeEl, group.doc) : 0;
+      // 5. Gender / religion / marital / health shown as radio buttons
+      filled += selectChoiceRadios(scopeEl, group.doc, data);
+
+      const noCount = selectDefaultNo(scopeEl, group.doc);
       lastNoCount = noCount;
       setTimeout(refreshMembers, 60);
       if (filled > 0) {
@@ -1453,6 +1510,7 @@
         btn.onclick = () => fillGroup(g);
         chipsBox.appendChild(btn);
       });
+      card.querySelector('.nb6-msec').classList.toggle('multi', memberGroups.length > 1);
       const first = memberGroups[0];
       cntEl.textContent = memberGroups.length === 1
         ? first.matchedCount + '/' + first.totalFound + ' matched'
@@ -1606,7 +1664,17 @@
     makeDrag(card, $('nb6-hdr'));
     const grip = $('nb6-grip');
     const HKEY = 'nb6-height';
-    try { const h = +localStorage.getItem(HKEY); if (h) card.style.height = h + 'px'; } catch {}
+    const setMini = (mini) => {
+      card.classList.toggle('mini', mini);
+      $('nb6-more').textContent = mini ? '▾' : '▴';
+      let h = 0;
+      try { localStorage.setItem('nb6-full', mini ? '' : '1'); h = +localStorage.getItem(HKEY); } catch {}
+      card.style.height = !mini && h ? h + 'px' : '';
+    };
+    let full = false;
+    try { full = localStorage.getItem('nb6-full') === '1'; } catch {}
+    setMini(!full);
+    $('nb6-more').onclick = () => setMini(!card.classList.contains('mini'));
     grip.onpointerdown = (e) => {
       e.preventDefault();
       const r = card.getBoundingClientRect(), sy = e.clientY;
@@ -1658,6 +1726,6 @@
 
     setTimeout(refreshMembers, 30);
   } catch (err) {
-    alert('NID/BC Filler v7.1 error: ' + err);
+    alert('NID/BC Filler v7.2 error: ' + err);
   }
 })();
