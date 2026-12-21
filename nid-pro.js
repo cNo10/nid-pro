@@ -2,7 +2,7 @@
   try {
     const D = document;
     const ROOT_ID = 'nidbc-v6-root';
-    const VER = '6.4';
+    const VER = '7.1';
 
     const existing = D.getElementById(ROOT_ID);
     if (existing && window._nb6Ver === VER && window._nb6Toggle) {
@@ -508,6 +508,7 @@
         if (out[bnK] && !out[enK]) { const tr = bnToEnName(out[bnK]); if (tr) { out[enK] = tr; out.autoEn.push(enK); } }
       });
       out.religion = explicitReligion || 'Islam';
+      out.religionDefaulted = !explicitReligion;
       if (!out.marital && hasSpouse) out.marital = 'Married';
       if (!out.gender) {
         if (/\bfemale\b|মহিলা|নারি/i.test(NM(text))) out.gender = 'Female';
@@ -539,7 +540,7 @@
       el.getAttribute('aria-haspopup') === 'menu'
     );
 
-    const getText = (el) => ((el && (el.innerText || el.textContent)) || '').replace(/\s+/g, ' ').trim();
+    const getText = (el) => ((el && el.textContent) || '').replace(/\s+/g, ' ').trim();
     const isPopupEl = (el) => !el || root.contains(el) || Boolean(el.closest && el.closest('#' + ROOT_ID));
 
     const RE_STRIP_REF = NMR(/(?:\(?\s*(?:nid|national\s*id|birth\s*cert\w*|smart\s*card|এন\s*আই\s*ডি|জাতিয়\s*পরিচ(?:য়|িতি)(?:পত্র)?|পরিচয়পত্র|জন্ম\s*নিবন্ধন(?:\s*সনদ)?)\s*(?:কার্ড|সনদ)?\s*(?:অনুযায়ি|অনুসারে|মতো|মতে)\s*\)?|\(?\s*as\s*per\s*(?:nid|national\s*id|birth\s*cert\w*|smart\s*card)\s*\)?)/gi);
@@ -616,6 +617,28 @@
 
     // Geometry candidate cache: avoid re-querying the entire DOM for every field.
     let geometryNodeCache = new WeakMap();
+    let labelInfoCache = new WeakMap();
+    const resetScanCache = () => { geometryNodeCache = new WeakMap(); labelInfoCache = new WeakMap(); sibCache = new WeakMap(); };
+    let sibCache = new WeakMap();
+    // Measure and classify each possible label only once per scan.
+    const labelInfo = (nd) => {
+      let info = labelInfoCache.get(nd);
+      if (info !== undefined) return info;
+      info = null;
+      if (!(nd.tagName === 'DIV' && nd.children.length > 3) && !nd.querySelector('input,select,textarea,[role="combobox"]')) {
+        const nr = nd.getBoundingClientRect();
+        if (nr.width >= 8 && nr.height >= 8 && nr.height <= 72) {
+          const tx = getText(nd);
+          if (!isJunkLabel(tx) && !/^(?:মৌলিক\s*তথ্য|ব্যক্তিগত\s*তথ্য|পরিচয়পত্র|যাচাইকরণ|ফ্যামিলি\s*কার্ড)$/.test(NM(tx))) {
+            const cleanTx = cleanHint(tx).toLowerCase();
+            info = { tx, nr, isLabelTag: /^(?:LABEL|LEGEND|TH)$/.test(nd.tagName), hasStar: tx.includes('*'),
+              isSemantic: Boolean(classifyText(tx, cleanTx) || RE_IS_RELATION.test(cleanTx)) };
+          }
+        }
+      }
+      labelInfoCache.set(nd, info);
+      return info;
+    };
     // Visual Geometry Label Finder (works on common HTML/CSS/React/Vue/Tailwind/Radix structures)
     const findLabelByGeometry = (el, rootNode) => {
       const er = el.getBoundingClientRect();
@@ -624,21 +647,16 @@
       let nodes = geometryNodeCache.get(qScope);
       if (!nodes) {
         nodes = [...qScope.querySelectorAll('label, legend, p, span, strong, b, th, td, h1, h2, h3, h4, h5, h6, div')];
+        nodes = nodes.filter((nd) => !isPopupEl(nd) && labelInfo(nd));
         geometryNodeCache.set(qScope, nodes);
       }
       const cands = [];
       for (let i = 0; i < nodes.length; i++) {
         const nd = nodes[i];
-        if (isPopupEl(nd) || nd === el || nd.contains(el) || el.contains(nd)) continue;
-        // Skip big containers that contain inputs or many children
-        if (nd.tagName === 'DIV' && nd.children.length > 3) continue;
-        if (nd.querySelector && nd.querySelector('input,select,textarea,[role="combobox"]')) continue;
-        const tx = getText(nd);
-        if (isJunkLabel(tx)) continue;
-        // Skip section titles that don't actually name a field
-        if (/^(?:মৌলিক\s*তথ্য|ব্যক্তিগত\s*তথ্য|পরিচয়পত্র|যাচাইকরণ|ফ্যামিলি\s*কার্ড)$/.test(NM(tx))) continue;
-        const nr = nd.getBoundingClientRect();
-        if (nr.width < 8 || nr.height < 8 || nr.height > 72) continue;
+        if (nd === el || nd.contains(el) || el.contains(nd)) continue;
+        const info = labelInfo(nd);
+        if (!info) continue;
+        const { tx, nr } = info;
 
         // Above the input (primary layout in fc.bhata.gov.bd Screenshots 15 & 16!)
         const gapV = er.top - nr.bottom;
@@ -654,12 +672,9 @@
         if (!isAbove && !isLeft) continue;
         // Skip section-level radio option labels like "জাতীয় পরিচিতি নম্বর (এনআইডি)" only? Wait: on Screenshot 15, the radio label IS above the NID box!
         // Still, prefer <label> tags and CLOSEST vertical gap (the input's own label is always closest!)
-        const isLabelTag = nd.tagName === 'LABEL' || nd.tagName === 'LEGEND' || nd.tagName === 'TH';
-        const hasStar = tx.includes('*');
+        const { isLabelTag, hasStar, isSemantic } = info;
         const dist = isAbove ? Math.max(0, gapV) + leftDiff * 0.25 : 40 + Math.max(0, gapH) + vertMidDiff;
         // Prefer semantic matches slightly when tied (so "সম্পূর্ণ নাম..." beats "মৌলিক তথ্য")
-        const cleanTx = cleanHint(tx).toLowerCase();
-        const isSemantic = Boolean(classifyText(tx, cleanTx) || RE_IS_RELATION.test(cleanTx));
         const score = dist - (isLabelTag ? 22 : 0) - (hasStar ? 10 : 0) - (isSemantic ? 35 : 0);
         cands.push({ tx, score, dist, isLabelTag, isAbove });
       }
@@ -714,9 +729,12 @@
         if (!parent || parent === doc.body || parent === doc.documentElement) break;
         const siblings = [...parent.children];
         for (const sib of siblings) {
-          if (sib === cur || sib.contains(el) || isPopupEl(sib)) continue;
-          if (sib.querySelector && sib.querySelector(CTRL_SEL)) continue;
-          const tx = getText(sib);
+          if (sib === cur) continue;
+          let tx = sibCache.get(sib);
+          if (tx === undefined) {
+            tx = isPopupEl(sib) || sib.matches('input') || sib.querySelector(CTRL_SEL + ',input[type=radio],input[type=checkbox]') ? '' : getText(sib);
+            sibCache.set(sib, tx);
+          }
           if (tx.length <= 100) addLbl(tx, false);
         }
         // Common label-like descendants directly inside the field wrapper.
@@ -725,11 +743,12 @@
             if (!nd.contains(el)) addLbl(getText(nd), true);
           });
         } catch {}
+        if (lbls.length) break; // the nearest label wins
         cur = parent;
       }
 
       // Geometry fallback: labels above or beside fields, including mobile stacked layouts.
-      const geoLabel = findLabelByGeometry(el, rootNode);
+      const geoLabel = lbls.length ? '' : findLabelByGeometry(el, rootNode);
       if (geoLabel) addLbl(geoLabel, true);
 
       const rawAttrs = [el.name, el.id, el.getAttribute('aria-label'), el.getAttribute('data-label'), el.getAttribute('data-name'), el.getAttribute('data-testid')].filter(Boolean).join(' ');
@@ -762,7 +781,7 @@
       if (k) return { key: k, ch };
 
       // Retry geometry even if DOM found a non-matching label (e.g. a stray badge/hint!)
-      if (!ch.geoUsed || !classifyText(ch.labelRaw, ch.label)) {
+      if (!ch.labelRaw) {
         const gRaw = findLabelByGeometry(el, (el.getRootNode && el.getRootNode()) || doc);
         const gClean = cleanHint(gRaw).toLowerCase();
         k = classifyText(gRaw, gClean);
@@ -805,7 +824,7 @@
       });
       if (!target) return false;
       const isChecked = target.tagName === 'INPUT' ? target.checked : target.getAttribute('aria-checked') === 'true';
-      if (isChecked) return true;
+      if (isChecked) return false;
       try { target.click(); } catch {}
       if (target.tagName === 'INPUT') {
         target.checked = true;
@@ -818,6 +837,7 @@
     // --- Collect ALL visible interactive form controls (deduping custom wrappers containing native inputs) ---
     const collectVisible = (scopeDoc = D) => {
       const list = [], seen = new Set();
+      resetScanCache();
       const walk = (node, doc) => {
         if (!node || !node.querySelectorAll) return;
         let els = [];
@@ -1045,13 +1065,13 @@
     // Custom Dropdown (Radix / shadcn / Ant / MUI / Headless UI / Vue-Select) Auto-Clicker!
     const setCustomDropdown = async (el, doc, key, val) => {
       fireClick(el);
-      await sleep(15);
+      await sleep(0);
       const optSel = '[role="option"], [data-radix-collection-item], .ant-select-item-option, .p-dropdown-item, .select2-results__option, ul[role="listbox"] li, [role="listbox"] div, [role="menuitem"], .dropdown-item';
       let optNodes = [];
-      for (let attempt = 0; attempt < 3; attempt++) {
+      for (let attempt = 0; attempt < 20; attempt++) {
         optNodes = [...doc.querySelectorAll(optSel)].filter((n) => !isPopupEl(n) && isVisible(n) && getText(n).length > 0 && getText(n).length < 60);
         if (optNodes.length) break;
-        await sleep(35);
+        await sleep(16);
       }
       if (!optNodes.length) {
         try { el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); } catch {}
@@ -1091,7 +1111,7 @@
     style.textContent =
       `#${ROOT_ID} *{box-sizing:border-box!important;font-family:system-ui,-apple-system,"Segoe UI",Arial,sans-serif!important;-webkit-tap-highlight-color:transparent;letter-spacing:normal;text-transform:none}` +
       `#nb6-pill{position:fixed;bottom:18px;right:14px;background:#0f172a;color:#fff;border:2px solid #22c55e;border-radius:99px;padding:10px 15px;font-size:13px;font-weight:800;box-shadow:0 8px 24px rgba(15,23,42,.35);touch-action:none;display:none;user-select:none;cursor:pointer;line-height:1.2}` +
-      `#nb6-card{position:fixed;top:8px;right:8px;width:334px;max-width:95vw;background:#fff;color:#0f172a;border:1.5px solid #cbd5e1;border-radius:14px;box-shadow:0 16px 42px rgba(15,23,42,.34);overflow:hidden;display:flex;flex-direction:column;margin:0;padding:0;transform-origin:top right;animation:nb6-enter .16s cubic-bezier(.2,.8,.2,1) both;will-change:transform,opacity}` +
+      `#nb6-card{position:fixed;top:8px;right:8px;width:334px;max-width:95vw;background:#fff;color:#0f172a;border:1.5px solid #cbd5e1;border-radius:14px;box-shadow:0 16px 42px rgba(15,23,42,.34);overflow:hidden;display:flex;flex-direction:column;max-height:calc(100vh - 16px);margin:0;padding:0;transform-origin:top right;animation:nb6-enter .16s cubic-bezier(.2,.8,.2,1) both;will-change:transform,opacity}` +
       `@keyframes nb6-enter{from{opacity:0;transform:translateY(-6px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}` +
       `#nb6-card.nb6-exit{animation:nb6-exit .12s ease-in both;pointer-events:none}` +
       `@keyframes nb6-exit{to{opacity:0;transform:translateY(-4px) scale(.99)}}` +
@@ -1102,11 +1122,15 @@
       `.nb6-ib{background:rgba(255,255,255,.16);color:#fff;border:0;border-radius:7px;width:27px;height:27px;font-size:14px;font-weight:800;line-height:1;cursor:pointer;display:grid;place-items:center;padding:0;margin:0;transition:background .12s,transform .12s}` +
       `.nb6-ib:active,.nb6-btn:active,.nb6-chip:active{transform:scale(.96)}` +
       `.nb6-logo{width:27px;height:27px;object-fit:cover;border-radius:7px;display:block}` +
-      `#nb6-body{padding:8px 9px 9px;max-height:82vh;overflow-y:auto;-webkit-overflow-scrolling:touch;display:flex;flex-direction:column;gap:6px;background:#fff}` +
+      `#nb6-body{padding:8px 9px 9px;flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;display:flex;flex-direction:column;gap:6px;background:#fff}` +
+      `#nb6-body>*{flex-shrink:0}` +
+      `#nb6-grip{height:18px;flex-shrink:0;cursor:ns-resize;touch-action:none;background:#f1f5f9;border-top:1px solid #e2e8f0;display:grid;place-items:center}` +
+      `#nb6-grip::after{content:"";width:44px;height:4px;border-radius:4px;background:#94a3b8}` +
       `#nb6-raw{width:100%;height:46px;border:1.5px solid #cbd5e1;border-radius:8px;padding:5px 7px;font-size:11.5px;color:#0f172a;background:#f8fafc;resize:vertical;outline:0;margin:0;line-height:1.25}` +
       `#nb6-raw:focus{border-color:#16a34a;background:#fff}` +
       `.nb6-bar{display:flex;gap:5px;align-items:center}` +
       `.nb6-btn{min-height:34px;border:0;border-radius:8px;font-size:12px;font-weight:800;cursor:pointer;padding:0 10px;display:inline-flex;align-items:center;justify-content:center;gap:4px;margin:0;line-height:1}` +
+      `.nb6-one{background:#16a34a;color:#fff;min-height:40px;font-size:13.5px;flex-shrink:0}` +
       `.nb6-p{flex:1;background:#2563eb;color:#fff}` +
       `.nb6-c{background:#e2e8f0;color:#0f172a;padding:0 10px}` +
       `.nb6-seg{display:flex;background:#f1f5f9;border-radius:8px;padding:2px;border:1px solid #cbd5e1}` +
@@ -1148,9 +1172,10 @@
       `<div id="nb6-pill">⚡ NID/BC</div>` +
       `<div id="nb6-card">` +
       `<div id="nb6-hdr"><div class="nb6-ttl">NID / BC Filler <span class="nb6-badge">v${VER}</span></div>` +
-      `<div class="nb6-hbtns"><button class="nb6-ib" id="nb6-dbg-btn" title="Copy Form Diagnostic (No personal data)"><img class="nb6-logo" alt="NID Filler logo" src="data:image/jpeg;base64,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"></button><button class="nb6-ib" id="nb6-min" title="Minimize">−</button><button class="nb6-ib" id="nb6-cls" title="Close">×</button></div></div>` +
+      `<div class="nb6-hbtns"><button class="nb6-ib" id="nb6-dbg-btn" title="Copy Form Diagnostic (No personal data)"><img class="nb6-logo" alt="NID Filler logo" src="data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBAUEBAYFBQUGBgYHCQ4JCQgICRINDQoOFRIWFhUSFBQXGiEcFxgfGRQUHScdHyIjJSUlFhwpLCgkKyEkJST/2wBDAQYGBgkICREJCREkGBQYJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCT/wAARCABAAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD6AzSikHFKOtasgy/EPinRfClmt3reow2UbkhN+SzkdQqjk/hXmeoftQeErKdkTS9YniBwJdqJu/4CTmvMPj9qeqa38TrvTLGOe6a1hSGFIwTsG3cxA9cn9K4W28B+MZoeNFuUQAsS64J/E1lKaW7NI05S2R9P6F+0L4H1uVUa4u9PVh/rbuICNT6FlJx9TXo8M8VzCk8EqSxSKGR42DKwPQgjqK+DZ9H1Xw7OJb+1mgD/ACnP3T7Z5/8ArV7T8BPHt7p2p2/h65nNzpF2fLgwf+PaU8jK9VBOQR0yQRTUlLVClBx0aPoo9aTFONNqyB4FOXG4Z9ab1pwoGeM6Dp1tomreJfEWsGONrnUJLaN5AWbCsScDk/8A6q17bxT4f1+ZrTTtUt5ZkX549rKcfiBmtTU9Ou9QsnMMy2ryXcsztCehJGVBPTpzWL4U8EXdjdT3d9qLX8oDBTIuSM5wfy4rx67Um2e7hoyjFJnMeN5fCpB0/U9Qg81xnywhdh+QOK5nwb8OfsvifQtU0i7S606+vkjEoyjxMh3srDuNoOPpXW634TuzetJb38tuZSsgaMbWx/Eue+fXtxXT+HLa90600xzLFPNFqK7WmGCwZGQ4xjkAnBrTDTUepni6cpq9j018Ek+tMzT26mmNXqI8UUelPXg5pmfzpwoY0cddSf2VfS6e4Kqz+bExOQQ//wBcGuK1TUtW1zL2dvNp1paTv+/kXmUjjIywX19SPau7+IWnPd6fDcWcsceowkmFXOBMnBZD7dDnsT714z4t+Jb2GjyaVqXh+eObbtHnndGT6gjrXmVKNp2R69DELkTkW7G51XStSSO4Wa5trqc4lKY8tmwM7gSp6Drg8d69K0S2TVr6ztghZLCcXUjA4AZchfryTXjnhTx9Df2i6fbaRI8iKuAhxHkdye1e7fD+yitNGaRpllvp2ElyR/Bn7q/TGcevNXRpXn72hGIr+5eGx1BOab1pSaaTXoHlFHV9f0rw9B5+raja2MeMgzyBSfoOp/AV5Z4p/aR0mwY23hzTpdTmzgXFwTFCPcD7zfpXz/eXc95M01zPLPMxyzyuWY/iaqqWEmdobtycYoGe5/Cjx3e+M/ion/CSTLKNQsZ7OGFPljh+64VB2zsJz1J7123xA8Ey2cLNKEls2PyzMuQPQOOx9+lfOPhvW5PD/iLStYTKmxuop/qoYZH5Zr6L+O3jfxJp9lDbaBE1vpMoxcaim1mZifljAOcJxy3c8fXKeFVdpbPub0sS6Ou6MDwV4BuNUdltY1hs0fEtzt+UH0UfxN7dB3rm/iN4+vvBnxPuh4auBFHp1pBYSxyDek5UFmDjuQX69Qc4rtPgb488TXmkXQ19BcaPAHNtelVV0K8upAABT37HjkdPnDVdVl1fV77UpiWe8nknbP8AtMT/AFpwwyo6PVhVxDra2sj3rwr+0tpl9tg8SaZJp8ucG4tSZYvqVPzD8M16toviLR/EcPnaRqVrfJj/AJYyBmH1XqPxFfECFixyoX0AOTVq1u7iymWe3nkhkXkPG5Vh9COau5jY/9k="></button><button class="nb6-ib" id="nb6-min" title="Minimize">−</button><button class="nb6-ib" id="nb6-cls" title="Close">×</button></div></div>` +
       `<div id="nb6-body">` +
       `<textarea id="nb6-raw" placeholder="NID বা জন্মনিবন্ধনের সব তথ্য এখানে Paste করুন..."></textarea>` +
+      `<button class="nb6-btn nb6-one" id="nb6-one">⚡ One Click: Paste &amp; Fill</button>` +
       `<div class="nb6-bar">` +
       `<button class="nb6-btn nb6-p" id="nb6-paste">1. Paste &amp; Read</button>` +
       `<button class="nb6-btn nb6-c" id="nb6-clr">Clear</button>` +
@@ -1167,9 +1192,10 @@
       `<div class="nb6-chips" id="nb6-chips"></div>` +
       `</div>` +
       `<div class="nb6-foot"><label><input type="checkbox" id="nb6-empty" checked> শুধু ফাঁকা ঘর পূরণ</label><span id="nb6-cnt"></span></div>` +
+      `<div class="nb6-foot"><label><input type="checkbox" id="nb6-no" checked> হ্যা/না প্রশ্নে ডিফল্ট "না"</label></div>` +
       `<div id="nb6-st">Ready! 1. Paste &amp; Read → 2. Fill ক্লিক করুন।</div>` +
       `<textarea id="nb6-dbg" readonly placeholder="Diagnostic..."></textarea>` +
-      `</div></div>`;
+      `</div><div id="nb6-grip" title="টেনে ছোট-বড় করুন"></div></div>`;
     root.appendChild(shell);
 
     const $ = (id) => D.getElementById(id);
@@ -1177,7 +1203,7 @@
     const chipsBox = $('nb6-chips'), cntEl = $('nb6-cnt');
     const selGender = $('nb6-s-gender'), selReligion = $('nb6-s-religion'), selMarital = $('nb6-s-marital');
     const inputs = {}, tags = {};
-    let currentDob = null, idType = 'NID', rawId13 = '', pickKey = null, memberGroups = [], debounceTimer = null;
+    let currentDob = null, idType = 'NID', rawId13 = '', pickKey = null, memberGroups = [], debounceTimer = null, lastRaw = '', lastNoCount = 0;
 
     const setStatus = (text, kind) => { stEl.textContent = text; stEl.className = kind || ''; };
     const setTag = (key, txt, exp) => {
@@ -1305,6 +1331,45 @@
       return 'filled';
     };
 
+    const DEFAULT_NO_Q = [/চাকুরিজীবী|চাকরিজীবী|চাকুরীজীবী|MPO/i, /প্রতিবন্ধী/, /সামাজিক\s*নিরাপত্তা/, /সমাজসেবা\s*অধিদ|প্রশিক্ষণ\s*বা\s*আর্থিক/].map(NMR);
+    const RE_OPTION_WORD = NMR(/^(?:হ্যা|হ্যাঁ|হাঁ|না|yes|no|\*)?$/i);
+    const RADIO_SEL = 'input[type=radio],[role="radio"]';
+    const optionText = (r, doc) => {
+      let lb = r.closest('label');
+      if (!lb && r.id) lb = doc.querySelector('label[for="' + CSS.escape(r.id) + '"]');
+      return NM(getText(lb) || r.getAttribute('aria-label') || getText(r.nextElementSibling) || getText(r) || getText(r.parentElement)).trim();
+    };
+    // The question is the closest text before the radio that is not itself an option.
+    const questionBefore = (radio, scope, doc) => {
+      const walker = doc.createTreeWalker(scope, 4);
+      walker.currentNode = radio;
+      let node;
+      while ((node = walker.previousNode())) {
+        if (!RE_OPTION_WORD.test(NM(node.nodeValue).trim())) return NM(getText(node.parentElement));
+      }
+      return '';
+    };
+    const isAnswered = (radio, scope) => {
+      let peers = [];
+      if (radio.name) peers = [...scope.querySelectorAll('input[type=radio]')].filter((x) => x.name === radio.name && x.form === radio.form);
+      for (let p = radio.parentElement; peers.length < 2 && p && p !== scope; p = p.parentElement) peers = [...p.querySelectorAll(RADIO_SEL)];
+      return peers.some((x) => x.checked || x.getAttribute('aria-checked') === 'true');
+    };
+    const selectDefaultNo = (scopeEl, doc) => {
+      const scope = scopeEl === doc ? doc.body : scopeEl;
+      let count = 0;
+      for (const r of scope.querySelectorAll(RADIO_SEL)) {
+        if (isPopupEl(r) || r.disabled || !r.parentElement.getClientRects().length) continue;
+        if (!/^(?:না|no)$/i.test(optionText(r, doc))) continue;
+        const q = questionBefore(r, scope, doc);
+        if (!DEFAULT_NO_Q.some((rx) => rx.test(q)) || isAnswered(r, scope)) continue;
+        r.click();
+        flashEl(r.closest('label') || r.parentElement, false);
+        count++;
+      }
+      return count;
+    };
+
     const fillGroup = async (group) => {
       const data = getLiveData();
       const emptyOnly = $('nb6-empty').checked;
@@ -1321,7 +1386,8 @@
       // 1. Switch ID-type radio first ("জাতীয় পরিচিতি নম্বর" / "জন্মনিবন্ধন নম্বর")
       if (data.idNo) radioSwitched = selectIdTypeRadio(scopeEl, group.doc, data.idType);
 
-      // 2. Re-scan fresh controls right before filling (catches dynamically rendered forms!)
+      // 2. One fresh scan right before filling (give the page a moment if the radio changed)
+      if (radioSwitched) await sleep(30);
       const rescanned = collectVisible(group.doc);
       const activeItems = group.isSingle ? rescanned : rescanned.filter((x) => group.box && group.box.contains(x.el));
       const safeItems = activeItems.length ? activeItems : group.items;
@@ -1331,7 +1397,7 @@
         const k = it.key;
         if (!k || k === 'nid' || k === 'brn' || k === 'idBoth') continue;
         const res = await fillOneItem(it.el, it.doc, k, data, emptyOnly);
-        if (res === 'filled') { filled++; filledNames.push(FIELD_SHORT[k] || k); }
+        if (res === 'filled') { await sleep(0); filled++; filledNames.push(FIELD_SHORT[k] || k); }
         else if (res === 'filled_already') skipped++;
         else if (res === 'nomatch') missedNames.push(FIELD_SHORT[k] || k);
       }
@@ -1339,11 +1405,11 @@
       // 4. Poll up to 600ms for NID / BRN input after switching radio, then fill it!
       if (data.idNo) {
         let idTargets = [];
-        for (let t = 0; t < (radioSwitched ? 5 : 1); t++) {
-          const fresh = (radioSwitched ? collectVisible(group.doc) : group.items).filter((x) => group.isSingle || !group.box || group.box.contains(x.el));
-          idTargets = fresh.filter((x) => x.key === 'nid' || x.key === 'brn' || x.key === 'idBoth');
-          if (idTargets.length) break;
-          await sleep(15);
+        const isId = (x) => x.key === 'nid' || x.key === 'brn' || x.key === 'idBoth';
+        idTargets = safeItems.filter((x) => isId(x) && x.el.isConnected);
+        for (let t = 0; t < 8 && !idTargets.length; t++) {
+          await sleep(25);
+          idTargets = collectVisible(group.doc).filter((x) => isId(x) && (group.isSingle || !group.box || group.box.contains(x.el)));
         }
         for (const it of idTargets) {
           const val = pickValForKey(it.key, data);
@@ -1355,7 +1421,9 @@
         }
       }
 
-      refreshMembers();
+      const noCount = $('nb6-no').checked ? selectDefaultNo(scopeEl, group.doc) : 0;
+      lastNoCount = noCount;
+      setTimeout(refreshMembers, 60);
       if (filled > 0) {
         const extras = [];
         if (skipped) extras.push(skipped + 'টি আগে পূরণ');
@@ -1367,10 +1435,10 @@
       } else {
         setStatus('কোনো ঘর পূরণ হয়নি। শনাক্ত: ' + (group.matchedCount || 0) + '/' + (group.totalFound || safeItems.length) + '। Label/Dropdown না মিললে 🎯 দিয়ে নির্দিষ্ট ঘর বাছুন অথবা ? রিপোর্ট দেখুন।', 'warn');
       }
+      if (noCount) setStatus(stEl.textContent + ' · ' + noCount + "টি প্রশ্নে 'না' দেওয়া হয়েছে, মিলিয়ে নিন", 'warn');
     };
 
     const refreshMembers = () => {
-      geometryNodeCache = new WeakMap();
       memberGroups = detectMembers();
       chipsBox.innerHTML = '';
       if (!memberGroups.length) {
@@ -1392,6 +1460,7 @@
     };
 
     const applyParsed = (raw) => {
+      lastRaw = raw;
       const p = parseNIDorBC(raw);
       let cnt = 0;
       TEXT_FIELDS.forEach(([k]) => { inputs[k].value = p[k] || ''; setTag(k, ''); if (p[k]) cnt++; });
@@ -1413,6 +1482,8 @@
       } else {
         setStatus('তথ্য শনাক্ত হয়নি। NID বা জন্মনিবন্ধনের লেখা copy করুন।', 'warn');
       }
+      p.count = cnt;
+      return p;
     };
 
     // Zero-PII Diagnostic Exporter (`?` button) — NEVER includes user's actual field values or NID!
@@ -1441,7 +1512,7 @@
       catch { dbgEl.select(); try { D.execCommand('copy'); } catch {} setStatus('নিচের বক্সের লেখা কপি করে Chat-e দিন।', 'warn'); }
     };
 
-    rawEl.oninput = () => { clearTimeout(debounceTimer); debounceTimer = setTimeout(() => { if (rawEl.value.trim()) applyParsed(rawEl.value); }, 110); };
+    rawEl.oninput = () => { clearTimeout(debounceTimer); debounceTimer = setTimeout(() => { if (rawEl.value.trim() && rawEl.value !== lastRaw) applyParsed(rawEl.value); }, 110); };
     rawEl.onpaste = () => { clearTimeout(debounceTimer); setTimeout(() => applyParsed(rawEl.value), 30); };
     $('nb6-paste').onclick = async () => {
       try {
@@ -1452,8 +1523,24 @@
         rawEl.focus(); setStatus('উপরের বক্সে চেপে ধরে Paste করুন।', 'warn');
       }
     };
+    $('nb6-one').onclick = async () => {
+      let txt = '';
+      try { txt = await navigator.clipboard.readText(); }
+      catch { rawEl.focus(); setStatus('Clipboard পড়া যায়নি। উপরের বক্সে Paste করে Fill চাপুন।', 'warn'); return; }
+      if (!txt.trim()) { setStatus('Clipboard খালি! আগে তথ্য কপি করুন।', 'warn'); return; }
+      rawEl.value = txt;
+      const p = applyParsed(txt);
+      if (!p.count) return;
+      if (memberGroups.length !== 1) { setStatus(memberGroups.length ? 'একাধিক সদস্য আছে, নিচ থেকে একটি বেছে নিন।' : 'ফর্ম পাওয়া যায়নি। ফর্ম খুলে ↻ Refresh চাপুন।', 'warn'); return; }
+      await fillGroup(memberGroups[0]);
+      const check = [];
+      if (p.genderGuessed) check.push('লিঙ্গ (নাম থেকে অনুমান)');
+      if (p.religionDefaulted) check.push('ধর্ম (ধরে নেওয়া: ইসলাম)');
+      if (lastNoCount) check.push(lastNoCount + "টি 'না' উত্তর");
+      if (check.length) setStatus(stEl.textContent + ' · যাচাই করুন: ' + check.join(', '), 'warn');
+    };
     $('nb6-clr').onclick = () => {
-      rawEl.value = ''; currentDob = null; rawId13 = '';
+      lastRaw = ''; rawEl.value = ''; currentDob = null; rawId13 = '';
       TEXT_FIELDS.forEach(([k]) => { inputs[k].value = ''; setTag(k, ''); });
       selGender.value = ''; selReligion.value = 'Islam'; selMarital.value = '';
       dbgEl.classList.remove('show');
@@ -1517,39 +1604,60 @@
       handle.onpointerup = () => { if (down && !moved && onTap) onTap(); down = false; };
     };
     makeDrag(card, $('nb6-hdr'));
-    makeDrag(pill, pill, () => { pill.style.display = 'none'; card.style.display = 'flex'; refreshMembers(); bindDocListeners(); });
-    $('nb6-min').onclick = () => { card.classList.add('nb6-exit'); setTimeout(() => { card.style.display = 'none'; card.classList.remove('nb6-exit'); pill.style.display = 'block'; }, 120); };
-    $('nb6-cls').onclick = () => { card.classList.add('nb6-exit'); setTimeout(() => { card.style.display = 'none'; card.classList.remove('nb6-exit'); pill.style.display = 'none'; }, 120); pickKey = null; };
+    const grip = $('nb6-grip');
+    const HKEY = 'nb6-height';
+    try { const h = +localStorage.getItem(HKEY); if (h) card.style.height = h + 'px'; } catch {}
+    grip.onpointerdown = (e) => {
+      e.preventDefault();
+      const r = card.getBoundingClientRect(), sy = e.clientY;
+      grip.setPointerCapture?.(e.pointerId);
+      grip.onpointermove = (ev) => { card.style.height = Math.max(150, Math.min(innerHeight - r.top - 4, r.height + ev.clientY - sy)) + 'px'; };
+      grip.onpointerup = grip.onpointercancel = () => {
+        grip.onpointermove = null;
+        try { localStorage.setItem(HKEY, parseInt(card.style.height, 10) || ''); } catch {}
+      };
+    };
+    grip.ondblclick = () => { card.style.height = ''; try { localStorage.removeItem(HKEY); } catch {} };
+    makeDrag(pill, pill, () => { pill.style.display = 'none'; card.style.display = 'flex'; setTimeout(refreshMembers, 30); bindDocListeners(); watch(true); });
+    $('nb6-min').onclick = () => { watch(false); card.classList.add('nb6-exit'); setTimeout(() => { card.style.display = 'none'; card.classList.remove('nb6-exit'); pill.style.display = 'block'; }, 120); };
+    $('nb6-cls').onclick = () => { watch(false); card.classList.add('nb6-exit'); setTimeout(() => { card.style.display = 'none'; card.classList.remove('nb6-exit'); pill.style.display = 'none'; }, 120); pickKey = null; };
 
     window._nb6Toggle = () => {
       const open = card.style.display === 'none';
       card.style.display = open ? 'flex' : 'none';
       pill.style.display = 'none';
-      if (open) { card.style.animation = 'none'; void card.offsetWidth; card.style.animation = ''; refreshMembers(); bindDocListeners(); }
+      watch(open);
+      if (open) { card.style.animation = 'none'; void card.offsetWidth; card.style.animation = ''; setTimeout(refreshMembers, 30); bindDocListeners(); }
     };
     window._nb6Cleanup = () => {
       attachedDocs.forEach((doc) => { try { doc.removeEventListener('click', onDocClick, true); } catch {} });
       clearTimeout(debounceTimer);
-      try { formObserver.disconnect(); } catch {}
+      watch(false);
       root.remove();
     };
 
-    // Watch for SPA/React forms that appear after the bookmarklet is launched.
-    let scanQueued = false;
+    // Watch for SPA/React forms, but only while the panel is open and only when new fields appear.
+    let scanTimer = null;
+    const WATCH_SEL = CTRL_SEL + ',input[type=radio],iframe';
     const formObserver = new MutationObserver((records) => {
+      if (scanTimer) return;
       const relevant = records.some((rec) => {
-        if (root.contains(rec.target) || rec.type !== 'childList') return false;
-        for (const n of rec.addedNodes) if (n.nodeType === 1 && !root.contains(n)) return true;
+        if (root.contains(rec.target)) return false;
+        for (const n of rec.addedNodes) if (n.nodeType === 1 && !root.contains(n) && (n.matches(WATCH_SEL) || n.querySelector(WATCH_SEL))) return true;
         return false;
       });
-      if (!relevant || scanQueued) return;
-      scanQueued = true;
-      setTimeout(() => { scanQueued = false; try { bindDocListeners(); refreshMembers(); } catch {} }, 80);
+      if (!relevant) return;
+      scanTimer = setTimeout(() => { scanTimer = null; try { bindDocListeners(); refreshMembers(); } catch {} }, 400);
     });
-    try { formObserver.observe(D.body || D.documentElement, { childList: true, subtree: true }); } catch {}
+    const watch = (on) => {
+      formObserver.disconnect();
+      clearTimeout(scanTimer); scanTimer = null;
+      if (on) try { formObserver.observe(D.body || D.documentElement, { childList: true, subtree: true }); } catch {}
+    };
+    watch(true);
 
-    refreshMembers();
+    setTimeout(refreshMembers, 30);
   } catch (err) {
-    alert('NID/BC Filler v6.5 error: ' + err);
+    alert('NID/BC Filler v7.1 error: ' + err);
   }
 })();

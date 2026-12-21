@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>NID / Birth Certificate Auto-Filler v6.5</title>
+  <title>NID / Birth Certificate Auto-Filler v7.1</title>
   <style>
     * { box-sizing: border-box; font-family: system-ui, -apple-system, "Segoe UI", Arial, sans-serif; }
     body { margin: 0; background: #f1f5f9; color: #0f172a; padding: 18px 14px 40px; line-height: 1.5; }
@@ -35,16 +35,16 @@
 <body>
   <div class="wrap">
     <div class="hero">
-      <h1>NID / Birth Certificate Filler <span class="badge">v6.5</span></h1>
-      <p>fc.bhata.gov.bd-এর exact ফর্ম অনুযায়ী তৈরি · 13→17 digit NID · Auto Bangla→English নাম · ধর্ম, লিঙ্গ, বৈবাহিক অবস্থা ও NID/জন্মনিবন্ধন রেডিও শনাক্তকরণ। ঘোষণামূলক Yes/No উত্তর যাচাই করে নিজে নির্বাচন করুন। Yearly Income = 0।</p>
+      <h1>NID / Birth Certificate Filler <span class="badge">v7.1</span></h1>
+      <p>fc.bhata.gov.bd-এর exact ফর্ম অনুযায়ী তৈরি · 13→17 digit NID · Auto Bangla→English নাম · ধর্ম, লিঙ্গ, বৈবাহিক অবস্থা ও NID/জন্মনিবন্ধন রেডিও শনাক্তকরণ। ৪টি হ্যা/না প্রশ্নে ডিফল্ট 'না' বসে, জমার আগে যাচাই করুন। Yearly Income = 0।</p>
     </div>
 
     <div class="card">
       <h2>1. Bookmarklet Setup</h2>
-      <textarea id="bmCode" class="bm-box" readonly>javascript:(()=>{try{const u='https://cno10.github.io/nid-pro/nid-pro.js?t='+Date.now();fetch(u,{cache:'no-store'}).then(r=>{if(!r.ok)throw 'HTTP '+r.status;return r.text()}).then(c=>{const s=document.createElement('script');s.textContent=c;(document.head||document.documentElement).appendChild(s);s.remove()}).catch(e=>{const s=document.createElement('script');s.src=u;s.onerror=()=>alert('Load failed: '+e+'. Check cno10.github.io/nid-pro/nid-pro.js');(document.head||document.documentElement).appendChild(s)})}catch(x){alert('BM err: '+x)}})();</textarea>
+      <textarea id="bmCode" class="bm-box" readonly>javascript:(()=>{try{if(window._nb6Toggle&&document.getElementById('nidbc-v6-root')){window._nb6Toggle();return}const u='https://cno10.github.io/nid-pro/nid-pro.js';fetch(u,{cache:'no-cache'}).then(r=>{if(!r.ok)throw 'HTTP '+r.status;return r.text()}).then(c=>{const s=document.createElement('script');s.textContent=c;(document.head||document.documentElement).appendChild(s);s.remove()}).catch(e=>{const s=document.createElement('script');s.src=u;s.onerror=()=>alert('Load failed: '+e+'. Check cno10.github.io/nid-pro/nid-pro.js');(document.head||document.documentElement).appendChild(s)})}catch(x){alert('BM err: '+x)}})();</textarea>
       <div class="btn-row">
         <button class="btn-green" id="copyBtn">Copy Bookmarklet</button>
-        <a class="drag-link btn-dark" href="javascript:(()=>{try{const u='https://cno10.github.io/nid-pro/nid-pro.js?t='+Date.now();fetch(u,{cache:'no-store'}).then(r=>{if(!r.ok)throw 'HTTP '+r.status;return r.text()}).then(c=>{const s=document.createElement('script');s.textContent=c;(document.head||document.documentElement).appendChild(s);s.remove()}).catch(e=>{const s=document.createElement('script');s.src=u;s.onerror=()=>alert('Load failed: '+e+'. Check cno10.github.io/nid-pro/nid-pro.js');(document.head||document.documentElement).appendChild(s)})}catch(x){alert('BM err: '+x)}})();">NID/BC Fill (Drag)</a>
+        <a class="drag-link btn-dark" href="javascript:(()=>{try{if(window._nb6Toggle&&document.getElementById('nidbc-v6-root')){window._nb6Toggle();return}const u='https://cno10.github.io/nid-pro/nid-pro.js';fetch(u,{cache:'no-cache'}).then(r=>{if(!r.ok)throw 'HTTP '+r.status;return r.text()}).then(c=>{const s=document.createElement('script');s.textContent=c;(document.head||document.documentElement).appendChild(s);s.remove()}).catch(e=>{const s=document.createElement('script');s.src=u;s.onerror=()=>alert('Load failed: '+e+'. Check cno10.github.io/nid-pro/nid-pro.js');(document.head||document.documentElement).appendChild(s)})}catch(x){alert('BM err: '+x)}})();">NID/BC Fill (Drag)</a>
         <button class="btn-blue" id="launchBtn">এই পেজেই টেস্ট করুন</button>
       </div>
       <div id="copySt" class="status"></div>
